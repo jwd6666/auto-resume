@@ -15,6 +15,8 @@ router = APIRouter(prefix="/api/auth", tags=["auth"])
 class LoginBody(BaseModel):
     account: str = Field(min_length=3, max_length=64)
     password: str
+    # 用户勾选同意协议时的文档版本（可选，便于留痕）
+    consent_version: str | None = None
 
 
 class ChangePasswordBody(BaseModel):
@@ -25,7 +27,7 @@ class ChangePasswordBody(BaseModel):
 @router.post("/login")
 async def login(body: LoginBody) -> dict:
     try:
-        return await cloud_auth.login(body.account, body.password)
+        return await cloud_auth.login(body.account, body.password, body.consent_version)
     except CloudAuthError as e:
         raise HTTPException(status_code=e.status_code, detail=e.message)
 

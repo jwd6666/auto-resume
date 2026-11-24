@@ -28,6 +28,8 @@ export interface GreetedItem {
   title: string;
   company: string;
   jd_text: string;
+  /** 所属平台（老数据回退 'boss'） */
+  platform: string;
 }
 
 export interface Resume {

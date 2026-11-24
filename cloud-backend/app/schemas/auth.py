@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 class LoginRequest(BaseModel):
     account: str = Field(min_length=3, max_length=64)
     password: str = Field(min_length=1, max_length=128)
+    # 客户端告知用户同意的协议版本（用于留痕；为空表示旧版客户端未确认）
+    consent_version: str | None = Field(default=None, max_length=32)
 
 
 class UserOut(BaseModel):
@@ -26,6 +28,9 @@ class UserOut(BaseModel):
     # 设备绑定信息（管理后台展示/解绑用）
     device_name: str = ""
     device_bound_at: dt.datetime | None = None
+    # 协议同意留痕（管理后台可查）
+    consent_version: str | None = None
+    consent_at: dt.datetime | None = None
 
 
 class LoginResponse(BaseModel):

@@ -45,13 +45,22 @@ def device_id() -> str:
 
 
 def device_name() -> str:
-    """人类可读的设备名（管理后台展示用）。"""
+    """人类可读的设备名（管理后台展示用）。
+
+    必须是纯 ASCII：HTTP 头只允许 ASCII，原来的 "主机名 · Windows" 用的是 U+00B7，
+    httpx 在组装请求头时直接抛 UnicodeEncodeError，登录/心跳全部发不出去。
+    中文主机名（如“张三的电脑”）同理，一律回退成 PC-<指纹前 6 位>。
+    """
     if "device_name" not in _cache:
         try:
-            node = platform.node() or "未知主机"
+            node = platform.node() or ""
         except Exception:  # noqa: BLE001
-            node = "未知主机"
-        _cache["device_name"] = f"{node} · {platform.system()}"
+            node = ""
+        node_ascii = node.encode("ascii", "ignore").decode("ascii").strip()
+        if node and not node_ascii:
+            node_ascii = f"PC-{device_id()[:6]}"
+        label = node_ascii or f"PC-{device_id()[:6]}"
+        _cache["device_name"] = f"{label} - {platform.system()}"[:120]
     return _cache["device_name"]
 
 

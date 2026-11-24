@@ -29,6 +29,9 @@ class User(Base):
     device_bound_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     # 当前有效会话 id（写入 JWT 的 sid）；换设备登录时刷新，旧 token 立即作废
     session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # 协议同意留痕：最近一次同意的文档版本与时间
+    consent_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    consent_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
     last_login_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     last_heartbeat_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)

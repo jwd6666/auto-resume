@@ -11,6 +11,9 @@ export type TaskStatus =
   | 'idle' | 'launching' | 'awaiting_login' | 'logged_in' | 'running'
   | 'paused' | 'stopped' | 'finished' | 'error';
 
+/** 招聘平台；老数据无该字段时按 'boss' 处理 */
+export type PlatformKey = 'boss' | 'zhilian';
+
 export interface JobFilter {
   keyword: string;
   city?: string;
@@ -40,6 +43,7 @@ export interface AIConfig {
 
 export interface TaskInfo {
   id: string;
+  platform: PlatformKey;
   name: string;
   status: TaskStatus;
   sub_tasks: SubTask[];
@@ -62,6 +66,7 @@ export interface TaskInfo {
 }
 
 export interface TaskCreatePayload {
+  platform: PlatformKey;
   name: string;
   sub_tasks: SubTask[];
   greetings: string[];

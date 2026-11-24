@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { X, Plus, Save, Trash2, Pencil, Settings, ChevronDown, Check, Cpu, Image as ImageIcon, User } from 'lucide-react';
-import { api, type AIConfig, type SubTask, type TaskCreatePayload, type TaskInfo } from '../../api/client';
+import { api, type AIConfig, type PlatformKey, type SubTask, type TaskCreatePayload, type TaskInfo } from '../../api/client';
 import { agentApi, type SettingsInfo, type CustomModel } from '../../api/agentApi';
 import { authApi } from '../../api/authApi';
-import { CITY_OPTIONS } from '../../constants/cities';
+import { CITY_OPTIONS, ZHILIAN_CITY_OPTIONS } from '../../constants/cities';
+import { PLATFORM_META, platformMeta } from '../../constants/platforms';
 import { PersonalInfoModal, loadPersonalInfo, buildPersonalInfoText } from './PersonalInfoModal';
 import clsx from 'clsx';
 
@@ -98,6 +99,7 @@ const newSub = (): SubFormState => ({
 });
 
 export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
+  const [platform, setPlatform] = useState<PlatformKey>('boss');
   const [name, setName] = useState('');
   const [subs, setSubs] = useState<SubFormState[]>([newSub()]);
   const [greetings, setGreetings] = useState('');
@@ -122,6 +124,7 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
   const [personalInfoOpen, setPersonalInfoOpen] = useState(false);
 
   const reset = () => {
+    setPlatform('boss');
     setName('');
     setSubs([newSub()]);
     setGreetings('');
@@ -144,6 +147,7 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
 
   // 进入编辑模式时把 task 的字段灌入表单
   const loadFromTask = (t: TaskInfo) => {
+    setPlatform(t.platform || 'boss');
     setName(t.name);
     setGreetings((t.greetings || []).join('\n'));
     setInterval(t.interval_seconds);
@@ -255,6 +259,23 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
 
   if (!open) return null;
 
+  const meta = platformMeta(platform);
+  const cityOptions = platform === 'zhilian' ? ZHILIAN_CITY_OPTIONS : CITY_OPTIONS;
+
+  const handlePlatformChange = (p: PlatformKey) => {
+    if (p === platform) return;
+    setPlatform(p);
+    // 城市选项集不同：切回该平台默认（BOSS=全国码；智联=空=全国），并清掉 BOSS 专有筛选
+    setSubs((prev) => prev.map((s) => ({
+      ...s,
+      city: p === 'boss' ? '100010000' : '',
+      salary: p === 'boss' ? s.salary : '',
+      experience: p === 'boss' ? s.experience : '',
+      degree: p === 'boss' ? s.degree : '',
+      scale: p === 'boss' ? s.scale : '',
+    })));
+  };
+
   const updateSub = (idx: number, patch: Partial<SubFormState>) => {
     setSubs((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
   };
@@ -276,23 +297,28 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
     }));
     const resumeText = aiResume.trim() || buildPersonalInfoText();
     return {
+      platform,
       name: name.trim(),
       sub_tasks,
-      greetings: greetings.split('\n').map((s) => s.trim()).filter(Boolean),
+      greetings: meta.supportsGreeting
+        ? greetings.split('\n').map((s) => s.trim()).filter(Boolean)
+        : [],
       interval_seconds: Math.max(5, Math.min(600, interval)),
       daily_limit: Math.max(1, Math.min(2000, dailyTotal)),
       click_delay_seconds: Math.max(0, Math.min(30, clickDelay)),
-      ai_config: {
-        enabled: aiEnabled,
-        match_enabled: aiMatchEnabled,
-        provider: aiProvider,
-        api_key: '',
-        base_url: '',
-        model: aiModel.trim(),
-        resume: resumeText,
-        expect_jd: aiExpectJd.trim(),
-      },
-      greet_image: greetImage || null,
+      ai_config: meta.supportsGreeting
+        ? {
+            enabled: aiEnabled,
+            match_enabled: aiMatchEnabled,
+            provider: aiProvider,
+            api_key: '',
+            base_url: '',
+            model: aiModel.trim(),
+            resume: resumeText,
+            expect_jd: aiExpectJd.trim(),
+          }
+        : null,
+      greet_image: meta.supportsGreeting ? (greetImage || null) : null,
     };
   };
 
@@ -330,6 +356,31 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
         </div>
 
         <div className="px-5 py-4 space-y-4">
+          <Field label="招聘平台 *">
+            <div className="flex gap-2">
+              {(Object.keys(PLATFORM_META) as PlatformKey[]).map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => handlePlatformChange(k)}
+                  className={clsx(
+                    'flex-1 px-3 py-2 rounded-lg border text-sm transition-colors',
+                    platform === k
+                      ? 'bg-brand-600/20 border-brand-500 text-brand-200'
+                      : 'bg-slate-800/60 border-slate-700 text-slate-300 hover:bg-slate-700/60',
+                  )}
+                >
+                  {PLATFORM_META[k].label}
+                </button>
+              ))}
+            </div>
+            {editing && (
+              <span className="text-[11px] text-amber-400/80 mt-1 block">
+                切换平台后需重新登录该账号
+              </span>
+            )}
+          </Field>
+
           <Field label="任务/账号别名 *">
             <input
               value={name}
@@ -389,37 +440,41 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
                     <Select
                       value={s.city}
                       onChange={(v) => updateSub(idx, { city: v })}
-                      options={CITY_OPTIONS}
+                      options={cityOptions}
                     />
                   </Field>
-                  <Field label="薪资">
-                    <Select
-                      value={s.salary}
-                      onChange={(v) => updateSub(idx, { salary: v })}
-                      options={SALARY_OPTIONS}
-                    />
-                  </Field>
-                  <Field label="经验">
-                    <Select
-                      value={s.experience}
-                      onChange={(v) => updateSub(idx, { experience: v })}
-                      options={EXP_OPTIONS}
-                    />
-                  </Field>
-                  <Field label="学历">
-                    <Select
-                      value={s.degree}
-                      onChange={(v) => updateSub(idx, { degree: v })}
-                      options={DEGREE_OPTIONS}
-                    />
-                  </Field>
-                  <Field label="公司规模">
-                    <Select
-                      value={s.scale}
-                      onChange={(v) => updateSub(idx, { scale: v })}
-                      options={SCALE_OPTIONS}
-                    />
-                  </Field>
+                  {meta.bossOnlyFilters && (
+                    <>
+                      <Field label="薪资">
+                        <Select
+                          value={s.salary}
+                          onChange={(v) => updateSub(idx, { salary: v })}
+                          options={SALARY_OPTIONS}
+                        />
+                      </Field>
+                      <Field label="经验">
+                        <Select
+                          value={s.experience}
+                          onChange={(v) => updateSub(idx, { experience: v })}
+                          options={EXP_OPTIONS}
+                        />
+                      </Field>
+                      <Field label="学历">
+                        <Select
+                          value={s.degree}
+                          onChange={(v) => updateSub(idx, { degree: v })}
+                          options={DEGREE_OPTIONS}
+                        />
+                      </Field>
+                      <Field label="公司规模">
+                        <Select
+                          value={s.scale}
+                          onChange={(v) => updateSub(idx, { scale: v })}
+                          options={SCALE_OPTIONS}
+                        />
+                      </Field>
+                    </>
+                  )}
                   <Field label="本子任务次数（1-200）">
                     <input
                       type="number"
@@ -445,17 +500,20 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
             ))}
           </div>
 
-          <Field label="自定义招呼语（每行一条，所有子任务共享；留空使用 BOSS 默认）">
-            <textarea
-              value={greetings}
-              onChange={(e) => setGreetings(e.target.value)}
-              rows={3}
-              className="input"
-              placeholder="您好，我对贵司这个岗位很感兴趣，希望能进一步沟通。"
-            />
-          </Field>
+          {meta.supportsGreeting && (
+            <Field label="自定义招呼语（每行一条，所有子任务共享；留空使用 BOSS 默认）">
+              <textarea
+                value={greetings}
+                onChange={(e) => setGreetings(e.target.value)}
+                rows={3}
+                className="input"
+                placeholder="您好，我对贵司这个岗位很感兴趣，希望能进一步沟通。"
+              />
+            </Field>
+          )}
 
-          {/* AI 智能招呼语：两个相互独立的开关 */}
+          {/* AI 智能招呼语（仅 BOSS；智联为纯投递，无招呼语/发图） */}
+          {meta.supportsGreeting && (
           <div className="border border-slate-700 rounded-lg p-3 bg-slate-800/40 space-y-3">
             <div className="space-y-2.5">
               <span className="block text-sm text-slate-300 font-medium">AI 智能招呼语</span>
@@ -657,6 +715,7 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
               </div>
             </div>
           </div>
+          )}
 
           <div className="grid grid-cols-3 gap-3">
             <Field label="间隔秒数（5-600）">

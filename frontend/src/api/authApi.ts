@@ -57,10 +57,10 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const authApi = {
   status: () => http<AuthStatus>('/api/auth/status'),
-  login: (account: string, password: string) =>
+  login: (account: string, password: string, consentVersion?: string) =>
     http<AuthStatus>('/api/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ account, password }),
+      body: JSON.stringify({ account, password, consent_version: consentVersion }),
     }),
   logout: () => http<AuthStatus>('/api/auth/logout', { method: 'POST' }),
   changePassword: (oldPassword: string, newPassword: string) =>

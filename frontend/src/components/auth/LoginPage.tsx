@@ -1,7 +1,14 @@
 import { useState } from 'react';
-import { Bot, Info, Loader2, Lock, LogIn, User, ShieldAlert } from 'lucide-react';
+import { BookOpen, Bot, Info, Loader2, Lock, LogIn, User, ShieldAlert } from 'lucide-react';
 import { authApi } from '../../api/authApi';
 import { RegisterPage } from './RegisterPage';
+import { LEGAL_VERSION, LegalDocModal, type LegalDocKey } from './LegalDocs';
+
+/** 使用教程（飞书 wiki） */
+const TUTORIAL_URL = 'https://rcnchhlydglp.feishu.cn/wiki/KzNTwo9zDiqmuykXpXEctrD5nLd?from=from_copylink';
+
+/** 本机记住的已同意版本：版本升级后要求重新确认 */
+const CONSENT_STORAGE_KEY = 'autoresume.legal.consent';
 
 interface LoginPageProps {
   initialStatus: 'not_logged_in' | 'banned' | null;
@@ -19,16 +26,48 @@ export function LoginPage({ initialStatus, banReason, notice, onLoggedIn, onSkip
   const [error, setError] = useState<string | null>(null);
   const [showRegister, setShowRegister] = useState(false);
   const [dismissedNotice, setDismissedNotice] = useState(false);
+  const [agreed, setAgreed] = useState(() => {
+    try {
+      return localStorage.getItem(CONSENT_STORAGE_KEY) === LEGAL_VERSION;
+    } catch {
+      return false;
+    }
+  });
+  const [docOpen, setDocOpen] = useState(false);
+  const [docInitial, setDocInitial] = useState<LegalDocKey>('terms');
+  const [consentHint, setConsentHint] = useState(false);
   const banned = initialStatus === 'banned';
   const noticeText = dismissedNotice ? null : notice;
+
+  const openDoc = (key: LegalDocKey) => {
+    setDocInitial(key);
+    setDocOpen(true);
+  };
+
+  const acceptConsent = () => {
+    setAgreed(true);
+    setConsentHint(false);
+    try {
+      localStorage.setItem(CONSENT_STORAGE_KEY, LEGAL_VERSION);
+    } catch {
+      /* localStorage 不可用时仅本次会话有效 */
+    }
+    setDocOpen(false);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (account.trim().length < 3 || !password || loading) return;
+    // 未勾选协议：不禁用按钮，点击后提示用户去勾选
+    if (!agreed) {
+      setConsentHint(true);
+      return;
+    }
+    setConsentHint(false);
     setLoading(true);
     setError(null);
     try {
-      await authApi.login(account.trim(), password);
+      await authApi.login(account.trim(), password, agreed ? LEGAL_VERSION : undefined);
       onLoggedIn();
     } catch (err: any) {
       setError(err.message || '登录失败');
@@ -40,6 +79,19 @@ export function LoginPage({ initialStatus, banReason, notice, onLoggedIn, onSkip
   if (showRegister) {
     return <RegisterPage onBack={() => setShowRegister(false)} />;
   }
+
+  const openTutorial = async () => {
+    const bridge = (window as any).autoresume;
+    if (bridge?.openExternal) {
+      try {
+        const res = await bridge.openExternal(TUTORIAL_URL);
+        if (res?.ok !== false) return;
+      } catch {
+        /* 回落到 window.open */
+      }
+    }
+    window.open(TUTORIAL_URL, '_blank', 'noopener,noreferrer');
+  };
 
   return (
     <div className="h-full flex items-center justify-center" style={{ background: '#0f172a' }}>
@@ -116,6 +168,44 @@ export function LoginPage({ initialStatus, banReason, notice, onLoggedIn, onSkip
             </div>
           )}
 
+          {/* 协议确认：未勾选也可点击登录，会提示勾选 */}
+          <div
+            className={`flex items-start gap-2 pt-1 rounded-lg px-2 py-1.5 -mx-2 transition-colors ${
+              consentHint && !agreed
+                ? 'bg-red-500/10 border border-red-500/30'
+                : 'border border-transparent'
+            }`}
+          >
+            <input
+              id="legal-consent"
+              type="checkbox"
+              checked={agreed}
+              onChange={(e) => {
+                setAgreed(e.target.checked);
+                if (e.target.checked) setConsentHint(false);
+              }}
+              className="mt-0.5 w-3.5 h-3.5 shrink-0 accent-sky-500 cursor-pointer"
+            />
+            <label htmlFor="legal-consent" className="text-[11px] text-slate-500 leading-relaxed cursor-pointer select-none">
+              我已阅读并同意
+              <button type="button" onClick={() => openDoc('terms')} className="text-sky-400 hover:text-sky-300 hover:underline mx-0.5">
+                《用户协议》
+              </button>
+              <button type="button" onClick={() => openDoc('privacy')} className="text-sky-400 hover:text-sky-300 hover:underline mx-0.5">
+                《隐私政策》
+              </button>
+              <button type="button" onClick={() => openDoc('disclaimer')} className="text-sky-400 hover:text-sky-300 hover:underline mx-0.5">
+                《免责声明》
+              </button>
+            </label>
+          </div>
+
+          {consentHint && !agreed && (
+            <div className="text-[11px] text-red-400 flex items-start gap-1.5 px-1">
+              <span>请先勾选同意《用户协议》《隐私政策》《免责声明》后再登录</span>
+            </div>
+          )}
+
           <button
             type="submit"
             disabled={loading || account.trim().length < 3 || !password}
@@ -129,6 +219,15 @@ export function LoginPage({ initialStatus, banReason, notice, onLoggedIn, onSkip
             {loading ? '登录中...' : '登录'}
           </button>
         </form>
+
+        <button
+          onClick={openTutorial}
+          className="w-full mt-3 flex items-center justify-center gap-1.5 py-2 rounded-lg border border-sky-500/30 text-xs text-sky-300 hover:text-sky-200 hover:border-sky-400 hover:bg-sky-500/10 transition-colors"
+          style={{ background: '#0b1220' }}
+        >
+          <BookOpen size={14} />
+          使用教程（新手必看）
+        </button>
 
         <p className="text-center text-xs text-slate-600 mt-4">
           还没有账号？
@@ -154,7 +253,29 @@ export function LoginPage({ initialStatus, banReason, notice, onLoggedIn, onSkip
             跳过后可正常使用，自动打招呼、官方模型与添加自定义模型需登录
           </p>
         )}
+
+        {/* 底部常驻协议入口，未勾选也能随时查看 */}
+        <div className="flex items-center justify-center gap-2 mt-5 text-[10px] text-slate-600">
+          <button onClick={() => openDoc('terms')} className="hover:text-slate-400 transition-colors">
+            用户协议
+          </button>
+          <span className="text-slate-700">|</span>
+          <button onClick={() => openDoc('privacy')} className="hover:text-slate-400 transition-colors">
+            隐私政策
+          </button>
+          <span className="text-slate-700">|</span>
+          <button onClick={() => openDoc('disclaimer')} className="hover:text-slate-400 transition-colors">
+            免责声明
+          </button>
+        </div>
       </div>
+
+      <LegalDocModal
+        open={docOpen}
+        initial={docInitial}
+        onClose={() => setDocOpen(false)}
+        onAgree={acceptConsent}
+      />
     </div>
   );
 }

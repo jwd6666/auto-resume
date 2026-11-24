@@ -75,13 +75,17 @@ class CloudAuth:
 
     # ---------- 登录 / 登出 ----------
 
-    async def login(self, account: str, password: str) -> dict[str, Any]:
+    async def login(self, account: str, password: str, consent_version: str | None = None) -> dict[str, Any]:
         async with self._lock:
             try:
                 async with httpx.AsyncClient(timeout=10) as client:
                     resp = await client.post(
                         f"{CLOUD_SERVER_URL}/auth/login",
-                        json={"account": account, "password": password},
+                        json={
+                            "account": account,
+                            "password": password,
+                            "consent_version": consent_version,
+                        },
                         headers=device_headers(),
                     )
             except httpx.HTTPError as e:

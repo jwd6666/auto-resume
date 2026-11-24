@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import { agentApi, type GreetedItem } from '../../api/agentApi';
+import { platformLabel } from '../../constants/platforms';
 
 function formatTime(iso: string) {
   if (!iso) return '';
@@ -81,9 +82,9 @@ export function GreetedListPage() {
         <div>
           <h1 className="text-xl font-bold text-slate-100 flex items-center gap-2">
             <MessageSquare size={20} className="text-accent-blue" />
-            招呼列表
+            招呼/投递列表
           </h1>
-          <p className="text-sm text-slate-500 mt-0.5">近 3 天已打招呼的岗位记录</p>
+          <p className="text-sm text-slate-500 mt-0.5">近 3 天已打招呼 / 已投递的岗位记录</p>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -172,9 +173,20 @@ export function GreetedListPage() {
                             {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                           </button>
                         )}
-                        <div className="flex-1 min-w-0">
+                        <div className="flex-1 min-w-0 flex items-center gap-1.5">
                           <p className="text-sm font-medium text-slate-200 truncate">{item.title || '未知岗位'}</p>
+                          <span
+                            className={clsx(
+                              'shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium',
+                              item.platform === 'zhilian'
+                                ? 'bg-violet-500/15 text-violet-300'
+                                : 'bg-sky-500/15 text-sky-300',
+                            )}
+                          >
+                            {platformLabel(item.platform)}
+                          </span>
                         </div>
+                        <span className="text-[10px] text-slate-600 shrink-0">{item.company}</span>
                         <span className="text-[10px] text-slate-600 shrink-0">{formatTime(item.greeted_at)}</span>
                       </div>
                       {isExpanded && hasJd && (
@@ -193,7 +205,7 @@ export function GreetedListPage() {
         )}
       </div>
 
-      <p className="text-[11px] text-slate-600 mt-3 pt-2 border-t border-slate-700/30">共 {items.length} 条招呼记录</p>
+      <p className="text-[11px] text-slate-600 mt-3 pt-2 border-t border-slate-700/30">共 {items.length} 条记录</p>
     </div>
   );
 }

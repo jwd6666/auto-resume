@@ -4,6 +4,7 @@ import { Play, Pause, Square, Trash2, LogIn, RefreshCw, Pencil, ChevronDown, Fil
 import type { TaskInfo } from '../../api/client';
 import { openTaskWS } from '../../api/client';
 import { cityLabel } from '../../constants/cities';
+import { platformLabel } from '../../constants/platforms';
 import { StatusBadge } from '../common/StatusBadge';
 
 interface LogEntry { ts: string; level: string; msg: string; }
@@ -100,6 +101,16 @@ export function TaskCard(props: Props) {
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 min-w-0">
           <span className="font-medium truncate">{task.name}</span>
+          <span
+            className={clsx(
+              'shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium',
+              task.platform === 'zhilian'
+                ? 'bg-violet-500/15 text-violet-300'
+                : 'bg-sky-500/15 text-sky-300',
+            )}
+          >
+            {platformLabel(task.platform)}
+          </span>
           <StatusBadge status={task.status} />
           {!task.has_login && idle && (
             <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-500/20 text-amber-300">未登录</span>

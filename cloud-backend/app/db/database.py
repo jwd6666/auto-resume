@@ -39,6 +39,8 @@ def _migrate_add_columns() -> None:
             "device_name": "VARCHAR(128) DEFAULT ''",
             "device_bound_at": "DATETIME",
             "session_id": "VARCHAR(64)",
+            "consent_version": "VARCHAR(32)",
+            "consent_at": "DATETIME",
         }
         for name, ddl in new_cols.items():
             if name not in cols:

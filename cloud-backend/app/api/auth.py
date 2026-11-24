@@ -64,6 +64,10 @@ def login(
     rate_limit.record_success(limit_key)
     user.last_login_at = utcnow()
     user.last_heartbeat_at = utcnow()
+    # 协议同意留痕：版本发生变化或首次登录时记录
+    if body.consent_version:
+        user.consent_version = body.consent_version
+        user.consent_at = utcnow()
     # 刷新会话 id：同一账号在任何地方再次登录，会让先前的 token 立即失效
     user.session_id = uuid.uuid4().hex
     db.commit()

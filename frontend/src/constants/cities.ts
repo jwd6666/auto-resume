@@ -103,3 +103,46 @@ export function cityLabel(code?: string | null): string {
   if (!code) return '全国';
   return CITY_MAP[code] || code;
 }
+
+/**
+ * 智联招聘城市选项：value 直接存中文名（后端 ZHILIAN_CITY_CODES 做中文名 → jl 码转换）。
+ * 全国 = 空字符串。
+ */
+export const ZHILIAN_CITY_OPTIONS: { v: string; label: string }[] = [
+  { v: '', label: '全国' },
+  { v: '北京', label: '北京' },
+  { v: '上海', label: '上海' },
+  { v: '广州', label: '广州' },
+  { v: '深圳', label: '深圳' },
+  { v: '杭州', label: '杭州' },
+  { v: '天津', label: '天津' },
+  { v: '重庆', label: '重庆' },
+  { v: '南京', label: '南京' },
+  { v: '苏州', label: '苏州' },
+  { v: '武汉', label: '武汉' },
+  { v: '成都', label: '成都' },
+  { v: '西安', label: '西安' },
+  { v: '长沙', label: '长沙' },
+  { v: '郑州', label: '郑州' },
+  { v: '合肥', label: '合肥' },
+  { v: '济南', label: '济南' },
+  { v: '青岛', label: '青岛' },
+  { v: '沈阳', label: '沈阳' },
+  { v: '大连', label: '大连' },
+  { v: '哈尔滨', label: '哈尔滨' },
+  { v: '长春', label: '长春' },
+  { v: '石家庄', label: '石家庄' },
+  { v: '太原', label: '太原' },
+  { v: '南昌', label: '南昌' },
+  { v: '福州', label: '福州' },
+  { v: '厦门', label: '厦门' },
+  { v: '宁波', label: '宁波' },
+  { v: '无锡', label: '无锡' },
+  { v: '佛山', label: '佛山' },
+  { v: '东莞', label: '东莞' },
+  { v: '珠海', label: '珠海' },
+  { v: '惠州', label: '惠州' },
+  { v: '昆明', label: '昆明' },
+  { v: '贵阳', label: '贵阳' },
+  { v: '南宁', label: '南宁' },
+];

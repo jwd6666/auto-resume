@@ -12,12 +12,15 @@ TaskStatus = Literal[
     "launching",     # 浏览器启动中
     "awaiting_login",# 等待用户扫码/账密登录
     "logged_in",     # 登录已完成，浏览器已关闭，可启动自动化
-    "running",       # 正在执行打招呼循环
+    "running",       # 正在执行打招呼/投递循环
     "paused",        # 用户暂停
     "stopped",       # 用户停止
     "finished",      # 当日打满
     "error",         # 出错
 ]
+
+# 支持的招聘平台；老数据无 platform 字段时按 "boss" 处理
+PlatformKey = Literal["boss", "zhilian"]
 
 
 class JobFilter(BaseModel):
@@ -60,6 +63,7 @@ class TaskCreate(BaseModel):
 
     sub_tasks 至少 1 条；filter/daily_limit 仅作老前端兼容字段。
     """
+    platform: PlatformKey = "boss"
     name: str
     sub_tasks: List[SubTask] = []
     filter: Optional[JobFilter] = None  # 兼容老前端：只传 filter 时后端会包成单子任务
@@ -73,6 +77,7 @@ class TaskCreate(BaseModel):
 
 class TaskInfo(BaseModel):
     id: str
+    platform: PlatformKey = "boss"
     name: str
     status: TaskStatus
     sub_tasks: List[SubTask] = Field(default_factory=list)

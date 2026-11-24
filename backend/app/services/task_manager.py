@@ -24,7 +24,8 @@ from fastapi import WebSocket
 from ..core.logger import get_logger
 from ..schemas.task import TaskCreate, TaskInfo
 from . import storage
-from .boss_automator import BossAutomator, clear_login_session, clear_profile, has_login_session
+from .platforms.base import BasePlatformAutomator, clear_login_session, clear_profile, has_login_session
+from .platforms.registry import resolve_automator
 
 
 class TaskRuntime:
@@ -32,7 +33,7 @@ class TaskRuntime:
 
     def __init__(self, info: TaskInfo) -> None:
         self.info = info
-        self.automator: Optional[BossAutomator] = None
+        self.automator: Optional[BasePlatformAutomator] = None
         self.thread: Optional[threading.Thread] = None
         self.thread_loop: Optional[asyncio.AbstractEventLoop] = None
         self.subscribers: List[WebSocket] = []
@@ -65,6 +66,7 @@ class TaskManager:
         sub_tasks = self._resolve_sub_tasks(payload)
         info = TaskInfo(
             id=uuid.uuid4().hex[:12],
+            platform=payload.platform,
             name=payload.name,
             status="idle",
             sub_tasks=sub_tasks,
@@ -85,6 +87,7 @@ class TaskManager:
         """编辑任务：保留 id/created_at/状态，其余字段按 payload 覆盖。
 
         正在运行的任务会先被自动停止，新配置在下次手动启动时生效。
+        platform 变更会清登录标记（同一 profile 可存多平台登录态，但需重新走一次登录确认）。
         """
         rt = self._runtimes.get(task_id)
         if not rt: raise KeyError(task_id)
@@ -92,6 +95,8 @@ class TaskManager:
             await self.stop(task_id)
 
         sub_tasks = self._resolve_sub_tasks(payload)
+        platform_changed = rt.info.platform != payload.platform
+        rt.info.platform = payload.platform
         rt.info.name = payload.name
         rt.info.sub_tasks = sub_tasks
         rt.info.filter = sub_tasks[0].filter
@@ -102,6 +107,8 @@ class TaskManager:
         rt.info.ai_config = payload.ai_config
         rt.info.greet_image = payload.greet_image
         storage.save_task(rt.info)
+        if platform_changed:
+            clear_login_session(task_id)
         return rt.info
 
     @staticmethod
@@ -161,7 +168,8 @@ class TaskManager:
                 "payload": payload, "info": rt.to_dict(),
             }))
 
-        rt.automator = BossAutomator(
+        automator_cls = resolve_automator(rt.info.platform)
+        rt.automator = automator_cls(
             task_id=task_id, name=rt.info.name,
             sub_tasks=rt.info.sub_tasks,
             greetings=rt.info.greetings,

@@ -79,6 +79,7 @@ def init_db() -> None:
             "ALTER TABLE tasks ADD COLUMN ai_config_json TEXT",
             "ALTER TABLE greeted_jobs ADD COLUMN jd_text TEXT",
             "ALTER TABLE tasks ADD COLUMN greet_image TEXT",
+            "ALTER TABLE tasks ADD COLUMN platform TEXT NOT NULL DEFAULT 'boss'",
         ]:
             try: c.execute(stmt)
             except sqlite3.OperationalError: pass
@@ -107,13 +108,13 @@ def save_task(info: TaskInfo) -> None:
         c.execute(
             """
             INSERT OR REPLACE INTO tasks(
-                id, name, filter_json, greetings_json,
+                id, platform, name, filter_json, greetings_json,
                 interval_seconds, daily_limit, click_delay_seconds,
                 sub_tasks_json, ai_config_json, greet_image, created_at
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                info.id, info.name,
+                info.id, getattr(info, "platform", "boss"), info.name,
                 fallback_filter.model_dump_json(),
                 json.dumps(info.greetings, ensure_ascii=False),
                 info.interval_seconds, info.daily_limit, info.click_delay_seconds,
@@ -178,8 +179,15 @@ def _row_to_task(row: sqlite3.Row) -> TaskInfo:
     if not sub_tasks:
         sub_tasks = _wrap_legacy(legacy_filter, daily_limit)
 
+    # platform 容错：老库无该列 / 脏数据 一律回退 boss
+    _platform = (row["platform"] if "platform" in keys else None) or "boss"
+    if _platform not in ("boss", "zhilian"):
+        _platform = "boss"
+
     return TaskInfo(
-        id=row["id"], name=row["name"],
+        id=row["id"],
+        platform=_platform,
+        name=row["name"],
         status="idle",
         sub_tasks=sub_tasks,
         filter=legacy_filter,
@@ -313,12 +321,17 @@ def mark_ai_judged(task_id: str, job_key: str, matched: bool) -> None:
 
 
 def list_greeted_recent(days: int = 3) -> List[dict]:
-    """列出近 N 天所有任务的招呼记录（含 jd_text），按时间倒序。"""
+    """列出近 N 天所有任务的投递/招呼记录（含 jd_text 与所属平台），按时间倒序。"""
     from datetime import datetime
     start = (date.today() - timedelta(days=days - 1)).isoformat()
     with transaction() as c:
         rows = c.execute(
-            "SELECT rowid, task_id, job_key, day, greeted_at, title, company, jd_text FROM greeted_jobs WHERE day >= ? ORDER BY greeted_at DESC",
+            """
+            SELECT g.rowid, g.task_id, g.job_key, g.day, g.greeted_at, g.title, g.company, g.jd_text,
+                   COALESCE(t.platform, 'boss') AS platform
+            FROM greeted_jobs g LEFT JOIN tasks t ON t.id = g.task_id
+            WHERE g.day >= ? ORDER BY g.greeted_at DESC
+            """,
             (start,),
         ).fetchall()
     items: List[dict] = []
@@ -328,6 +341,8 @@ def list_greeted_recent(days: int = 3) -> List[dict]:
         d["title"] = _clean_title(d.get("title"))
         d["company"] = _clean_title(d.get("company"))
         d["jd_text"] = d.get("jd_text") or ""
+        if d.get("platform") not in ("boss", "zhilian"):
+            d["platform"] = "boss"
         items.append(d)
     return items
 
