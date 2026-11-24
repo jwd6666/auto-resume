@@ -27,6 +27,8 @@ class JobFilter(BaseModel):
     """岗位筛选条件，全部可选。"""
     keyword: str = Field(..., description="搜索关键词，如 Python 后端")
     city: Optional[str] = Field(None, description="城市名，如 深圳；为空表示全国")
+    city_boss: Optional[str] = Field(None, description="BOSS 城市码（切平台时保留，避免与智联城市互相覆盖）")
+    city_zhilian: Optional[str] = Field(None, description="智联城市名（切平台时保留，避免与 BOSS 城市互相覆盖）")
     salary: Optional[str] = Field(None, description="BOSS salary 参数，如 405 表示 10-20k")
     experience: Optional[str] = Field(None, description="工作经验，BOSS experience 参数")
     degree: Optional[str] = Field(None, description="学历，BOSS degree 参数")
@@ -73,6 +75,7 @@ class TaskCreate(BaseModel):
     click_delay_seconds: int = Field(default=5, ge=0, le=30)
     ai_config: Optional[AIConfig] = None
     greet_image: Optional[str] = Field(default=None, description="AI 招呼语发送成功后自动追加发送的固定图片（greet_images 目录下的文件名）")
+    resume_name: Optional[str] = Field(default=None, description="智联投递时使用的简历名称；空=用账号默认简历（自动）")
 
 
 class TaskInfo(BaseModel):
@@ -95,3 +98,4 @@ class TaskInfo(BaseModel):
     created_at: str
     ai_config: Optional[AIConfig] = None
     greet_image: Optional[str] = None
+    resume_name: Optional[str] = None

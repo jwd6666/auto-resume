@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { X, Plus, Save, Trash2, Pencil, Settings, ChevronDown, Check, Cpu, Image as ImageIcon, User } from 'lucide-react';
-import { api, type AIConfig, type PlatformKey, type SubTask, type TaskCreatePayload, type TaskInfo } from '../../api/client';
+import { X, Plus, Save, Trash2, Pencil, Settings, ChevronDown, Check, Cpu, Image as ImageIcon, User, RefreshCw, FileText } from 'lucide-react';
+import { api, type AIConfig, type PlatformKey, type ResumeItem, type SubTask, type TaskCreatePayload, type TaskInfo } from '../../api/client';
 import { agentApi, type SettingsInfo, type CustomModel } from '../../api/agentApi';
 import { authApi } from '../../api/authApi';
 import { CITY_OPTIONS, ZHILIAN_CITY_OPTIONS } from '../../constants/cities';
@@ -78,7 +78,10 @@ interface ModelOption {
 
 interface SubFormState {
   keyword: string;
-  city: string;
+  /** BOSS 城市码（如 100010000 = 全国）；与智联城市分开存，互不覆盖 */
+  cityBoss: string;
+  /** 智联城市（中文名，空 = 全国）；与 BOSS 城市码互不相干 */
+  cityZhilian: string;
   salary: string;
   experience: string;
   degree: string;
@@ -89,7 +92,8 @@ interface SubFormState {
 
 const newSub = (): SubFormState => ({
   keyword: '',
-  city: '100010000',
+  cityBoss: '100010000',
+  cityZhilian: '',
   salary: '',
   experience: '',
   degree: '',
@@ -122,6 +126,12 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [personalInfoOpen, setPersonalInfoOpen] = useState(false);
+  // 智联投递简历：任务里选哪份，投递时就用哪份（空=账号默认简历）
+  const [resumeName, setResumeName] = useState('');
+  const [resumeItems, setResumeItems] = useState<ResumeItem[]>([]);
+  const [resumeRefreshing, setResumeRefreshing] = useState(false);
+  const [resumeHint, setResumeHint] = useState<string | null>(null);
+  const [resumeFetchedAt, setResumeFetchedAt] = useState<string | null>(null);
 
   const reset = () => {
     setPlatform('boss');
@@ -143,6 +153,11 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
     setSubmitting(false);
     setError(null);
     setPersonalInfoOpen(false);
+    setResumeName('');
+    setResumeItems([]);
+    setResumeRefreshing(false);
+    setResumeHint(null);
+    setResumeFetchedAt(null);
   };
 
   // 进入编辑模式时把 task 的字段灌入表单
@@ -163,6 +178,10 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
     setGreetImage(t.greet_image || null);
     setImageUploading(false);
     setImageError(null);
+    setResumeName(t.resume_name || '');
+    setResumeItems([]);
+    setResumeHint(null);
+    setResumeFetchedAt(null);
     const list = (t.sub_tasks && t.sub_tasks.length > 0)
       ? t.sub_tasks
       : (t.filter ? [{ filter: t.filter, limit: t.daily_limit }] : []);
@@ -170,7 +189,12 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
       list.length > 0
         ? list.map((s) => ({
             keyword: s.filter.keyword || '',
-            city: s.filter.city || '100010000',
+            // 两个平台的城市分开存：BOSS 用 9 位城市码（100010000=全国），智联用中文名（空=全国）。
+            // 老任务没有 city_boss/city_zhilian 时按现有 city 的类型推断，避免 BOSS 码流进智联
+            cityBoss: s.filter.city_boss
+              || ((s.filter.city && /^\d{6,}$/.test(s.filter.city)) ? s.filter.city : '100010000'),
+            cityZhilian: s.filter.city_zhilian
+              || ((s.filter.city && !/^\d{6,}$/.test(s.filter.city)) ? s.filter.city : ''),
             salary: s.filter.salary || '',
             experience: s.filter.experience || '',
             degree: s.filter.degree || '',
@@ -239,6 +263,45 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
     setModelDropdownOpen(false);
   };
 
+  // 打开编辑（智联任务）时读缓存里的简历列表；创建模式没有 task_id，登录后才同步
+  useEffect(() => {
+    if (!open || !editing || editing.platform !== 'zhilian') return;
+    let alive = true;
+    api.getResumes(editing.id)
+      .then((r) => {
+        if (!alive) return;
+        setResumeItems(r.items || []);
+        setResumeHint(r.hint || null);
+        setResumeFetchedAt(r.fetched_at || null);
+      })
+      .catch(() => { if (alive) setResumeHint('读取简历缓存失败，可点右上角刷新重试'); });
+    return () => { alive = false; };
+  }, [open, editing]);
+
+  const handleRefreshResumes = async () => {
+    if (!editing) return;
+    setResumeRefreshing(true);
+    setResumeHint(null);
+    try {
+      const r = await api.refreshResumes(editing.id);
+      setResumeItems(r.items || []);
+      setResumeFetchedAt(r.fetched_at || null);
+      setResumeHint(r.hint || null);
+      if ((r.items || []).length === 0) {
+        setResumeHint(r.hint || '没抓到简历：请确认账号里已有简历，或直接在下方手动输入名称');
+      }
+    } catch (e: any) {
+      const msg = String(e?.message || e);
+      setResumeHint(
+        msg.includes('409')
+          ? '任务正在使用浏览器，请先暂停/停止任务后再点刷新'
+          : `刷新失败：${msg}`,
+      );
+    } finally {
+      setResumeRefreshing(false);
+    }
+  };
+
   const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = ''; // 允许连续选择同一文件
@@ -264,16 +327,8 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
 
   const handlePlatformChange = (p: PlatformKey) => {
     if (p === platform) return;
+    // 两个平台的城市/筛选各存各的：切换只换展示，绝不覆盖对方的值
     setPlatform(p);
-    // 城市选项集不同：切回该平台默认（BOSS=全国码；智联=空=全国），并清掉 BOSS 专有筛选
-    setSubs((prev) => prev.map((s) => ({
-      ...s,
-      city: p === 'boss' ? '100010000' : '',
-      salary: p === 'boss' ? s.salary : '',
-      experience: p === 'boss' ? s.experience : '',
-      degree: p === 'boss' ? s.degree : '',
-      scale: p === 'boss' ? s.scale : '',
-    })));
   };
 
   const updateSub = (idx: number, patch: Partial<SubFormState>) => {
@@ -286,7 +341,11 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
     const sub_tasks: SubTask[] = subs.map((s) => ({
       filter: {
         keyword: s.keyword.trim(),
-        city: s.city.trim() || undefined,
+        // 只提交当前平台自己的城市：BOSS 提交 9 位码，智联提交中文名（空=全国）
+        city: (platform === 'zhilian' ? s.cityZhilian : s.cityBoss).trim() || undefined,
+        // 另一平台的取值也带上，切换平台再保存不会丢
+        city_boss: s.cityBoss.trim() || undefined,
+        city_zhilian: s.cityZhilian.trim() || undefined,
         salary: s.salary || undefined,
         experience: s.experience || undefined,
         degree: s.degree || undefined,
@@ -319,6 +378,7 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
           }
         : null,
       greet_image: meta.supportsGreeting ? (greetImage || null) : null,
+      resume_name: platform === 'zhilian' ? (resumeName.trim() || null) : null,
     };
   };
 
@@ -436,10 +496,10 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
                 </Field>
 
                 <div className="grid grid-cols-2 gap-3">
-                  <Field label="城市 *">
+                  <Field label={platform === 'zhilian' ? '城市（智联）' : '城市（BOSS）'}>
                     <Select
-                      value={s.city}
-                      onChange={(v) => updateSub(idx, { city: v })}
+                      value={platform === 'zhilian' ? s.cityZhilian : s.cityBoss}
+                      onChange={(v) => updateSub(idx, platform === 'zhilian' ? { cityZhilian: v } : { cityBoss: v })}
                       options={cityOptions}
                     />
                   </Field>
@@ -499,6 +559,71 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
               </div>
             ))}
           </div>
+
+          {platform === 'zhilian' && (
+            <div className="border border-slate-700 rounded-lg p-3 bg-slate-800/40 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm text-slate-300 font-medium flex items-center gap-1.5">
+                  <FileText size={14} /> 投递简历（智联）
+                </span>
+                <button
+                  type="button"
+                  onClick={handleRefreshResumes}
+                  disabled={resumeRefreshing || !editing}
+                  className="text-xs px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-50 flex items-center gap-1"
+                  title={editing ? '从智联账号抓取简历列表' : '创建并登录后自动同步'}
+                >
+                  <RefreshCw size={12} className={clsx(resumeRefreshing && 'animate-spin')} />
+                  {resumeRefreshing ? '抓取中…' : '刷新简历列表'}
+                </button>
+              </div>
+
+              <input
+                value={resumeName}
+                onChange={(e) => setResumeName(e.target.value)}
+                list="zhilian-resume-options"
+                placeholder="留空 = 用账号默认简历；可下拉选或手动输入名称"
+                className="input"
+              />
+              <datalist id="zhilian-resume-options">
+                {resumeItems.map((it) => (
+                  <option key={`${it.type}-${it.name}`} value={it.name}>
+                    {it.type === 'file' ? '附件简历' : '在线简历'}
+                  </option>
+                ))}
+              </datalist>
+
+              {resumeItems.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {resumeItems.map((it) => (
+                    <button
+                      key={`${it.type}-${it.name}`}
+                      type="button"
+                      onClick={() => setResumeName(it.name)}
+                      className={clsx(
+                        'text-[11px] px-2 py-0.5 rounded border transition-colors',
+                        resumeName === it.name
+                          ? 'bg-brand-600/25 border-brand-500 text-brand-200'
+                          : 'bg-slate-800/60 border-slate-700 text-slate-300 hover:bg-slate-700/60',
+                      )}
+                    >
+                      {it.type === 'file' ? '附件' : '在线'} · {it.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="text-[11px] text-slate-500">
+                {editing
+                  ? (resumeFetchedAt ? `最近同步：${resumeFetchedAt}` : '尚未同步：点右上角刷新（登录状态下才能抓取）')
+                  : '创建任务并登录后会自动同步简历列表；保存后可在「编辑任务」里选择'}
+              </div>
+              {resumeHint && <div className="text-[11px] text-amber-400/90">{resumeHint}</div>}
+              <div className="text-[11px] text-slate-500">
+                投递时按名称匹配工作流弹窗里的简历；匹配不到就跳过该岗位并在日志提示，不会用默认简历顶替。
+              </div>
+            </div>
+          )}
 
           {meta.supportsGreeting && (
             <Field label="自定义招呼语（每行一条，所有子任务共享；留空使用 BOSS 默认）">

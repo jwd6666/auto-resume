@@ -112,6 +112,7 @@ class BasePlatformAutomator:
         click_delay_seconds: int = DEFAULT_CLICK_DELAY_SECONDS,
         ai_config: Optional[AIConfig] = None,
         greet_image: Optional[str] = None,
+        resume_name: Optional[str] = None,
     ) -> None:
         if not sub_tasks:
             raise ValueError("sub_tasks 至少需要 1 条")
@@ -131,6 +132,8 @@ class BasePlatformAutomator:
         self.on_status = on_status
         self.ai_config = ai_config
         self.greet_image = (greet_image or "").strip() or None
+        # 投递时使用的简历名称（仅智联等有多份简历的平台使用；空=账号默认简历）
+        self.resume_name = (resume_name or "").strip() or None
 
         self._pw: Optional[Playwright] = None
         self._ctx: Optional[BrowserContext] = None
@@ -162,6 +165,21 @@ class BasePlatformAutomator:
         """登录成功、进入主循环前的钩子。默认无操作。"""
         return None
 
+    async def _on_logged_in(self) -> None:
+        """刚完成登录时的钩子：子类可顺手同步账号数据（如简历列表）。
+
+        默认无操作；实现方必须保证失败不影响主流程。
+        """
+        return None
+
+    async def fetch_resumes(self) -> dict:
+        """用当前浏览器会话抓账号下的简历列表（只读）。
+
+        子类未实现时抛出 NotImplementedError；返回值约定：
+        ``{"items": [{"name": str, "type": "file"|"online"}], "hint": str|None}``
+        """
+        raise NotImplementedError
+
     # ---------------- 主流程 ----------------
     async def run(self) -> None:
         """完整流程：登录（若未登录）→ 就绪钩子 → 平台主循环。"""
@@ -175,6 +193,7 @@ class BasePlatformAutomator:
 
             self._mark_login_success()
             await self._push_status("running", {"msg": self.RUNNING_MSG})
+            await self._on_logged_in()
             await self._on_ready()
             await self._run_loop()
         except asyncio.CancelledError:
@@ -200,6 +219,7 @@ class BasePlatformAutomator:
                 await self._log("SUCCESS", "登录成功，账号信息已保存")
 
             self._mark_login_success()
+            await self._on_logged_in()
             await self._push_status("logged_in", {"msg": "登录完成，可以开始任务"})
         except asyncio.CancelledError:
             await self._log("WARN", "登录被取消")
@@ -312,14 +332,37 @@ class BasePlatformAutomator:
             pass
 
     async def _wait_for_login(self, timeout_seconds: int = 600) -> None:
-        """轮询是否登录成功。最长等 10 分钟。"""
+        """轮询是否登录成功。最长等 10 分钟。
+
+        每 10 秒打一条「仍在等待 + 当前页面」日志：等待必须可见，不能让用户
+        猜测卡没卡；超时前落页面快照，便于排查登录页改版。
+        """
         deadline = asyncio.get_event_loop().time() + timeout_seconds
         await self._log("INFO", "请扫码或输入账号密码登录...")
+        polls = 0
         while asyncio.get_event_loop().time() < deadline:
             if self._stop_event.is_set(): raise asyncio.CancelledError()
             if await self._is_logged_in(): return
+            polls += 1
+            if polls % 5 == 0:
+                await self._log("INFO", f"仍在等待登录... 当前页面：{self._current_url_hint()}")
             await asyncio.sleep(2)
+        snap = await self.dump_page_snapshot(f"{self.PLATFORM}_login_timeout")
+        if snap:
+            await self._log("WARN", f"[诊断] 登录超时，已保存页面快照：{snap}")
         raise TimeoutError("登录超时（10 分钟）")
+
+    def _current_url_hint(self) -> str:
+        """当前（最后活动）标签页 URL，日志展示用；拿不到就回退占位。"""
+        try:
+            pages = self._ctx.pages if self._ctx else (
+                [self._page] if self._page else []
+            )
+            if pages:
+                return pages[-1].url or "(空)"
+        except Exception:
+            pass
+        return "(未知)"
 
     # ---------------- 页面改版兜底 ----------------
     async def dump_page_snapshot(self, reason: str) -> Optional[str]:

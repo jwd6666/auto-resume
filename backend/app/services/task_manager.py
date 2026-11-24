@@ -77,6 +77,7 @@ class TaskManager:
             click_delay_seconds=payload.click_delay_seconds,
             ai_config=payload.ai_config,
             greet_image=payload.greet_image,
+            resume_name=payload.resume_name,
             created_at=datetime.now().isoformat(timespec="seconds"),
         )
         storage.save_task(info)
@@ -106,6 +107,7 @@ class TaskManager:
         rt.info.click_delay_seconds = payload.click_delay_seconds
         rt.info.ai_config = payload.ai_config
         rt.info.greet_image = payload.greet_image
+        rt.info.resume_name = (payload.resume_name or "").strip() or None
         storage.save_task(rt.info)
         if platform_changed:
             clear_login_session(task_id)
@@ -178,6 +180,7 @@ class TaskManager:
             click_delay_seconds=rt.info.click_delay_seconds,
             ai_config=rt.info.ai_config,
             greet_image=rt.info.greet_image,
+            resume_name=rt.info.resume_name,
             logger=logger, on_log=on_log, on_status=on_status,
         )
 
@@ -216,6 +219,61 @@ class TaskManager:
         if rt.thread and rt.thread.is_alive():
             await asyncio.to_thread(rt.thread.join, 15)
         rt.info.status = "stopped"
+
+    # ---------------- 简历目录 ----------------
+    async def fetch_resumes(self, task_id: str) -> dict:
+        """抓取该账号下的简历列表（只读），写缓存后返回。
+
+        优先借用任务正在运行的浏览器（profile 被占用时这是唯一可行路径）；
+        任务没在跑时，用该任务的 profile 起一个无头浏览器读简历页。
+        """
+        from . import resume_catalog
+        from .platforms.base import has_login_session
+
+        rt = self._runtimes.get(task_id)
+        if not rt:
+            raise KeyError(task_id)
+        platform = rt.info.platform
+        if platform != "zhilian":
+            return {"items": [], "fetched_at": None, "source": None,
+                    "hint": "目前只有智联支持按简历投递；BOSS 走账号默认简历"}
+
+        auto = rt.automator
+        if (
+            auto is not None
+            and rt.thread is not None and rt.thread.is_alive()
+            and rt.thread_loop is not None
+            and getattr(auto, "fetch_resumes", None) is not None
+        ):
+            try:
+                fut = asyncio.run_coroutine_threadsafe(auto.fetch_resumes(), rt.thread_loop)
+                return await asyncio.wait_for(asyncio.wrap_future(fut), timeout=120)
+            except NotImplementedError:
+                pass
+            except Exception as e:  # 浏览器抓取失败 → 退回缓存，不直接报错
+                cached = resume_catalog.load_cache(platform, task_id)
+                cached["hint"] = f"浏览器内抓取失败：{e}"
+                return cached
+
+        if not has_login_session(task_id):
+            return {"items": [], "fetched_at": None, "source": None,
+                    "hint": "该任务还没登录，请先点「登录账号」"}
+
+        try:
+            res = await asyncio.to_thread(resume_catalog.fetch_via_profile_sync, task_id)
+        except resume_catalog.ProfileBusy as e:
+            raise
+        items = res.get("items") or []
+        if res.get("needLogin"):
+            hint = "登录态已失效，请在任务里重新登录后再刷新"
+        elif res.get("wrongPage"):
+            hint = f"没能打开智联简历页（当前 {res.get('url')}），请稍后重试"
+        elif items:
+            hint = None
+        else:
+            hint = "未解析到简历，请确认账号里已有简历；已保存页面快照供排查"
+        data = resume_catalog.save_cache(platform, task_id, items, "headless", hint)
+        return data
 
     # ---------------- WebSocket ----------------
     def subscribe(self, task_id: str, ws: WebSocket) -> None:

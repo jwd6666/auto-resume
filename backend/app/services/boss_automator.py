@@ -125,6 +125,7 @@ class BossAutomator(BasePlatformAutomator):
         click_delay_seconds: int = DEFAULT_CLICK_DELAY_SECONDS,
         ai_config: Optional[AIConfig] = None,
         greet_image: Optional[str] = None,
+        resume_name: Optional[str] = None,
     ) -> None:
         super().__init__(
             task_id=task_id,
@@ -139,6 +140,7 @@ class BossAutomator(BasePlatformAutomator):
             click_delay_seconds=click_delay_seconds,
             ai_config=ai_config,
             greet_image=greet_image,
+            resume_name=resume_name,
         )
 
         # 招呼语（AI 或默认）发送成功后自动追加发送的固定图片（存 greet_images 目录，只记文件名）

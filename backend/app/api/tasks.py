@@ -154,6 +154,30 @@ async def task_greeted(task_id: str, limit: int = 100) -> dict:
     return {"items": storage.list_greeted_today(task_id, limit)}
 
 
+@router.get("/{task_id}/resumes")
+async def get_task_resumes(task_id: str) -> dict:
+    """读取该账号的简历缓存（不触发抓取）。任务不存在返回 404。"""
+    from ..services import resume_catalog
+
+    rt = manager.get(task_id)
+    if not rt:
+        raise HTTPException(404, "task not found")
+    return resume_catalog.load_cache(rt.info.platform, task_id)
+
+
+@router.post("/{task_id}/resumes/refresh")
+async def refresh_task_resumes(task_id: str) -> dict:
+    """抓取账号下的简历列表：任务在跑就借用它的浏览器，否则用任务 profile 起无头浏览器。"""
+    from ..services import resume_catalog
+
+    try:
+        return await manager.fetch_resumes(task_id)
+    except KeyError:
+        raise HTTPException(404, "task not found")
+    except resume_catalog.ProfileBusy as e:
+        raise HTTPException(409, str(e))
+
+
 @router.post("/{task_id}/reset-ai-judged")
 async def reset_ai_judged(task_id: str) -> dict:
     """清除该任务今日所有 AI 判断缓存，让 AI 重新判断所有岗位。"""

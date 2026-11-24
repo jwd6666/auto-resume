@@ -17,6 +17,10 @@ export type PlatformKey = 'boss' | 'zhilian';
 export interface JobFilter {
   keyword: string;
   city?: string;
+  /** BOSS 城市码（与智联城市分开保存，互不覆盖） */
+  city_boss?: string;
+  /** 智联城市名（与 BOSS 城市码分开保存，互不覆盖） */
+  city_zhilian?: string;
   salary?: string;
   experience?: string;
   degree?: string;
@@ -63,6 +67,21 @@ export interface TaskInfo {
   ai_config?: AIConfig | null;
   /** AI 招呼语发送成功后自动追加发送的固定图片（greet_images 目录下的文件名） */
   greet_image?: string | null;
+  /** 智联投递使用的简历名称；空=使用账号默认简历 */
+  resume_name?: string | null;
+}
+
+export interface ResumeItem {
+  name: string;
+  /** file=附件简历；online=在线简历 */
+  type: 'file' | 'online' | 'unknown';
+}
+
+export interface ResumeCatalog {
+  items: ResumeItem[];
+  fetched_at?: string | null;
+  source?: string | null;
+  hint?: string | null;
 }
 
 export interface TaskCreatePayload {
@@ -75,6 +94,7 @@ export interface TaskCreatePayload {
   click_delay_seconds: number;
   ai_config?: AIConfig | null;
   greet_image?: string | null;
+  resume_name?: string | null;
 }
 
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
@@ -109,6 +129,11 @@ export const api = {
     ),
   resetAiJudged: (id: string) =>
     http<{ ok: boolean; deleted: number }>(`/api/tasks/${id}/reset-ai-judged`, { method: 'POST' }),
+  /** 读取该账号的简历缓存（不触发抓取） */
+  getResumes: (id: string) => http<ResumeCatalog>(`/api/tasks/${id}/resumes`),
+  /** 抓取账号下的简历列表（任务在跑时借用其浏览器，否则起无头浏览器） */
+  refreshResumes: (id: string) =>
+    http<ResumeCatalog>(`/api/tasks/${id}/resumes/refresh`, { method: 'POST' }),
   /** 上传打招呼固定图片 → 保存到后端 data/greet_images，返回文件名 */
   uploadGreetImage: async (file: File): Promise<{ filename: string }> => {
     const fd = new FormData();
