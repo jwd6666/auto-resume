@@ -37,6 +37,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [authPhase, setAuthPhase] = useState<AuthPhase>('checking');
   const [banReason, setBanReason] = useState<string | null>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [userAccount, setUserAccount] = useState<string | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
@@ -56,6 +57,7 @@ export default function App() {
         if (s.status === 'active') {
           setAuthPhase('active');
           setBanReason(null);
+          setAuthNotice(null);
           setUserAccount(s.user?.account ?? null);
         } else if (s.status === 'banned') {
           setAuthPhase('banned');
@@ -63,6 +65,7 @@ export default function App() {
         } else {
           setAuthPhase('guest');
           setBanReason(null);
+          setAuthNotice(s.notice ?? null);
         }
       } catch {
         /* sidecar 未就绪时保持 checking，显示加载页 */
@@ -264,7 +267,8 @@ export default function App() {
       <LoginPage
         initialStatus="not_logged_in"
         banReason={banReason}
-        onLoggedIn={() => { setAuthPhase('active'); setSkipped(false); }}
+        notice={authNotice}
+        onLoggedIn={() => { setAuthPhase('active'); setSkipped(false); setAuthNotice(null); }}
         onSkip={() => setSkipped(true)}
       />
     );

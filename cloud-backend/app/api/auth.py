@@ -1,7 +1,9 @@
 """认证 API：登录 / 当前用户 / 心跳 / 修改密码 / 额度用量。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+import uuid
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -21,7 +23,13 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 @router.post("/login", response_model=LoginResponse)
-def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
+def login(
+    body: LoginRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    device_id: str = Header(default="", alias="X-Device-Id"),
+    device_name: str = Header(default="", alias="X-Device-Name"),
+):
     ip = request.client.host if request.client else "unknown"
     limit_key = f"{ip}:{body.account}"
     remaining = rate_limit.check_locked(limit_key)
@@ -36,12 +44,39 @@ def login(body: LoginRequest, request: Request, db: Session = Depends(get_db)):
         raise HTTPException(status_code=401, detail="账号或密码错误")
     if user.status == "banned":
         raise HTTPException(status_code=403, detail=f"账户已被禁用：{user.ban_reason or '违规使用'}")
+
+    # 单设备绑定：普通用户首次登录即绑定当前电脑，之后其他电脑一律拒绝
+    if user.role != "admin" and device_id:
+        if user.device_id and device_id != user.device_id:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"该账号已绑定其他电脑（{user.device_name or '未知设备'}）。"
+                    "如需更换电脑，请联系管理员解绑后再登录"
+                ),
+            )
+        if not user.device_id:
+            user.device_id = device_id
+            user.device_bound_at = utcnow()
+        if device_name:
+            user.device_name = device_name[:120]
+
     rate_limit.record_success(limit_key)
     user.last_login_at = utcnow()
     user.last_heartbeat_at = utcnow()
+    # 刷新会话 id：同一账号在任何地方再次登录，会让先前的 token 立即失效
+    user.session_id = uuid.uuid4().hex
     db.commit()
-    token = create_token(user.id, user.role)
+    token = create_token(user.id, user.role, user.session_id)
     return LoginResponse(token=token, user=UserOut.model_validate(user, from_attributes=True))
+
+
+@router.post("/logout")
+def logout(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """注销当前会话：清空 session_id，使该 token 立即失效。"""
+    user.session_id = None
+    db.commit()
+    return {"ok": True, "message": "已退出登录"}
 
 
 @router.get("/me", response_model=UserOut)

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 from ..core.cloud_auth import CloudAuthError, cloud_auth
 from ..core.config import CLOUD_SERVER_URL
+from ..core.device import device_headers
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -49,7 +50,7 @@ async def cloud_models() -> list[dict]:
         async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.get(
                 f"{CLOUD_SERVER_URL}/client/models",
-                headers={"Authorization": f"Bearer {token}"},
+                headers={"Authorization": f"Bearer {token}", **device_headers()},
             )
         if resp.status_code != 200:
             raise HTTPException(status_code=resp.status_code, detail="云端模型拉取失败")
@@ -92,7 +93,7 @@ async def change_password(body: ChangePasswordBody) -> dict:
         async with httpx.AsyncClient(timeout=15) as client:
             resp = await client.post(
                 f"{CLOUD_SERVER_URL}/auth/change-password",
-                headers={"Authorization": f"Bearer {token}"},
+                headers={"Authorization": f"Bearer {token}", **device_headers()},
                 json={"old_password": body.old_password, "new_password": body.new_password},
             )
     except httpx.HTTPError as e:
@@ -128,7 +129,7 @@ async def usage() -> dict:
         async with httpx.AsyncClient(timeout=10) as client:
             resp = await client.get(
                 f"{CLOUD_SERVER_URL}/auth/usage",
-                headers={"Authorization": f"Bearer {token}"},
+                headers={"Authorization": f"Bearer {token}", **device_headers()},
             )
     except httpx.HTTPError as e:
         raise HTTPException(status_code=502, detail=f"无法连接云端：{e}")

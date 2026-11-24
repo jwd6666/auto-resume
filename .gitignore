@@ -51,5 +51,17 @@ release/
 .electron-cache/
 backend/dist/
 *.tsbuildinfo
+
+# 内置浏览器内核（约 400MB 二进制，用 npm run build:browser:update 拉取，不进仓库）
+backend/browsers/
 # 构建期生成的云端地址配置（每次打包按环境变量覆盖）
 electron/cloud-config.json
+
+
+公众号推文-自动招呼助手.md
+技术版-项目复盘（发掘金知乎）.md
+videos/video_1/00_制作控制/制作记录.md
+videos/video_1/03_分镜/分镜_AutoResume_v01_video_1.md
+videos/video_1/00_制作控制
+videos
+promo-assets

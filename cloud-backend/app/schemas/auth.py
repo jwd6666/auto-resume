@@ -23,6 +23,9 @@ class UserOut(BaseModel):
     created_at: dt.datetime
     last_login_at: dt.datetime | None = None
     last_heartbeat_at: dt.datetime | None = None
+    # 设备绑定信息（管理后台展示/解绑用）
+    device_name: str = ""
+    device_bound_at: dt.datetime | None = None
 
 
 class LoginResponse(BaseModel):

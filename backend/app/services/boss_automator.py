@@ -1,10 +1,13 @@
 """BOSS 直聘自动化：登录引导 + 列表抓取 + 自动打招呼。
 
 设计要点：
-- 每个任务一个 user_data_dir（持久化登录态）；账号互不污染。
+- 每个任务一个 user_data_dir（持久化登录态）；账号互不污染，且绝不使用用户本机 Chrome
+  的数据目录（用户自己登录的账号完全不受影响）。
+- 浏览器内核按设置解析：优先本机已装的 Google Chrome，兜底用随包内置的 Chrome for Testing。
+  两者都是真实 Chrome 二进制，指纹一致；具体见 browser_path.py。
 - 启动后停在登录页让用户手动登录；检测到登录成功（出现头像/userInfo）后切换到搜索页。
 - 循环：抓岗位卡片 → 过滤黑名单 → 检查"已沟通"或本地已记录 → 点"立即沟通"→ 在弹窗发送招呼语 → 关闭弹窗 → 等下一轮。
-- 反检测：使用持久化 context（非 incognito）+ 真实 user-agent + 关闭 webdriver flag。
+- 反检测：使用持久化 context（非 incognito）+ 真实 Chrome 二进制 + 关闭 webdriver flag。
 """
 from __future__ import annotations
 
@@ -35,14 +38,16 @@ from ..core.config import (
 )
 from ..core.logger import TaskLogger
 from ..schemas.task import AIConfig, JobFilter, SubTask
-from . import storage
+from . import app_settings, profile_guard, storage, ua_brand
 from .ai_greeting import generate_greeting
+from .browser_path import ChromeCandidate, describe as describe_browsers, resolve as resolve_chrome
 
 LogPusher = Callable[[dict], Awaitable[None]]
 StatusPusher = Callable[[str, dict], Awaitable[None]]
 
 # patchright 官方文档推荐：不要传 user_agent / viewport，使用真实浏览器默认值
 # 也不要加 --disable-blink-features=AutomationControlled 等 args，会反向暴露
+# 内核不再固定为 channel="chrome"：改为显式 executable_path，见 _launch()
 
 
 def _profile_dir(task_id: str) -> Path:
@@ -191,6 +196,8 @@ class BossAutomator:
         self._pw: Optional[Playwright] = None
         self._ctx: Optional[BrowserContext] = None
         self._page: Optional[Page] = None
+        self._chrome: Optional[ChromeCandidate] = None
+        self._brand: Optional[ua_brand.BrandAligner] = None
         self._stop_event = asyncio.Event()
         self._pause_event = asyncio.Event()
         self._pause_event.set()  # set = 不暂停
@@ -275,27 +282,97 @@ class BossAutomator:
 
     # ---------------- 浏览器启动 ----------------
     async def _launch(self) -> None:
-        """patchright 官方推荐配置：用真实 Chrome、user_data_dir 持久化、no_viewport，
-        不要传 args/user_agent/viewport 等可被识别为自动化指纹的字段。"""
+        """启动浏览器。
+
+        内核来源按设置解析（auto / system / bundled）：
+          - 本机装了 Google Chrome → 直接复用（版本最新，指纹最接近普通用户）
+          - 没装 → 用随包内置的 Chrome for Testing，用户零安装也能跑
+        两条来源都通过 `executable_path` 显式指定。不能再用 channel="chrome"：
+        它只查注册表里已安装的 Chrome，用户没装就直接抛错。
+        """
         await self._log("INFO", "正在启动浏览器...")
+        mode = app_settings.get("browser_mode", "auto")
+        snapshot = describe_browsers(mode)
+        candidate = resolve_chrome(mode)
+        if not candidate:
+            raise RuntimeError(
+                "未找到可用的 Chrome 内核：本机未安装 Google Chrome，且软件内置内核缺失。"
+                "请在「系统设置 → 浏览器内核」切换来源，或重新安装软件。"
+            )
+        if snapshot.get("warning"):
+            await self._log("WARN", snapshot["warning"])
+
+        self._chrome = candidate
+        await self._log(
+            "INFO",
+            f"浏览器内核：{candidate.product or 'Google Chrome'} "
+            f"{candidate.version or '(版本未知)'} · {candidate.source_label}",
+        )
+        await self._log("INFO", f"内核路径：{candidate.path}")
+
+        # 每任务独立 profile：与用户本机 Chrome 的账号数据完全隔离
+        profile_dir = _profile_dir(self.task_id)
+        guard = profile_guard.prepare(profile_dir, candidate)
+        if guard["rotated"]:
+            await self._log("WARN", guard["reason"])
+            clear_login_session(self.task_id)
+            if guard["backup"]:
+                await self._log("INFO", f"旧 profile 已备份：{guard['backup']}")
+
         self._pw = await async_playwright().start()
-        self._ctx = await self._pw.chromium.launch_persistent_context(
-            user_data_dir=str(_profile_dir(self.task_id)),
-            channel="chrome",
+        try:
+            self._ctx = await self._start_context(profile_dir, candidate)
+        except Exception as e:
+            if not profile_guard.looks_like_profile_version_error(e):
+                raise
+            # 兜底：旧 profile 没写 .engine 标记，Chrome 自己判定版本不兼容
+            await self._log("WARN", f"profile 与当前内核不兼容，自动重建后重试：{e}")
+            rotated = profile_guard.force_rotate(profile_dir, candidate)
+            clear_login_session(self.task_id)
+            if rotated["backup"]:
+                await self._log("INFO", f"旧 profile 已备份：{rotated['backup']}")
+            self._ctx = await self._start_context(profile_dir, candidate)
+
+        self._page = self._ctx.pages[0] if self._ctx.pages else await self._ctx.new_page()
+
+        # 内置 Chrome for Testing 的 UA-CH 品牌是 Chromium，和 UA 里的 Chrome/xxx 自相矛盾，
+        # 这里校正成 Google Chrome 品牌（本机正式版 Chrome 不需要，也不能重复改）
+        if candidate.source == "bundled":
+            cached_meta = app_settings.get("ua_meta") or None
+            self._brand = ua_brand.BrandAligner(candidate.version, cached_meta=cached_meta)
+            await self._brand.attach(self._ctx)
+            if await self._brand.apply(self._page):
+                await self._log("INFO", "已校正内置内核的 UA-CH 品牌为 Google Chrome")
+
+        try:
+            await self._page.goto(BOSS_HOME, wait_until="domcontentloaded", timeout=30_000)
+        except Exception as e:
+            await self._log("WARN", f"首页加载较慢（{e}），继续等待...")
+        # 页面进入 https 后可拿到完整高熵值（platformVersion 等），再精确下发一次
+        if self._brand:
+            await self._brand.apply(self._page)
+            meta = self._brand.current_meta
+            if meta and meta.get("platformVersion") and meta != app_settings.get("ua_meta"):
+                app_settings.save({"ua_meta": meta})  # 供下次启动预热，首个请求就完整
+        try:
+            await self._page.bring_to_front()
+        except Exception:
+            pass
+
+    async def _start_context(self, profile_dir: Path, candidate: ChromeCandidate) -> BrowserContext:
+        """拉起持久化 context。
+
+        保持 patchright 官方推荐形态：不传 args / user_agent / viewport，
+        只用 no_viewport + locale + timezone，避免自定义项本身成为指纹特征。
+        """
+        return await self._pw.chromium.launch_persistent_context(  # type: ignore[union-attr]
+            user_data_dir=str(profile_dir),
+            executable_path=candidate.path,
             headless=False,
             no_viewport=True,
             locale="zh-CN",
             timezone_id="Asia/Shanghai",
         )
-        self._page = self._ctx.pages[0] if self._ctx.pages else await self._ctx.new_page()
-        try:
-            await self._page.goto(BOSS_HOME, wait_until="domcontentloaded", timeout=30_000)
-        except Exception as e:
-            await self._log("WARN", f"首页加载较慢（{e}），继续等待...")
-        try:
-            await self._page.bring_to_front()
-        except Exception:
-            pass
 
     def _mark_login_success(self) -> None:
         """登录成功后落 marker，前端用此判断该账号是否可直接开始。"""
@@ -1401,6 +1478,10 @@ class BossAutomator:
     async def _cleanup(self) -> None:
         try:
             if self._ctx: await self._ctx.close()
+        except Exception:
+            pass
+        try:
+            if self._brand: await self._brand.close()
         except Exception:
             pass
         try:

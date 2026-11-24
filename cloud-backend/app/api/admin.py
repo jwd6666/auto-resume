@@ -100,6 +100,23 @@ def unban_user(user_id: int, db: Session = Depends(get_db)):
     return UserOut.model_validate(user, from_attributes=True)
 
 
+@router.post("/users/{user_id}/unbind-device", response_model=UserOut)
+def unbind_device(user_id: int, db: Session = Depends(get_db)):
+    """解绑设备：清空设备绑定与当前会话，用户可在新电脑登录。"""
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    if user.role == "admin":
+        raise HTTPException(status_code=400, detail="管理员账号无需设备解绑")
+    user.device_id = None
+    user.device_name = ""
+    user.device_bound_at = None
+    user.session_id = None  # 同时使该账号现有 token 失效
+    db.commit()
+    db.refresh(user)
+    return UserOut.model_validate(user, from_attributes=True)
+
+
 @router.delete("/users/{user_id}", response_model=dict)
 def delete_user(user_id: int, admin: User = Depends(get_admin_user), db: Session = Depends(get_db)):
     user = db.get(User, user_id)

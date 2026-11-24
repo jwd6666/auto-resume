@@ -83,10 +83,15 @@ npm run dist:win
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| POST | `/auth/login` | 登录，返回 JWT |
+| POST | `/auth/login` | 登录，返回 JWT（首次登录绑定电脑，需带 `X-Device-Id` / `X-Device-Name`） |
+| POST | `/auth/logout` | 注销当前会话（清空 `session_id`，token 立即失效） |
 | GET | `/auth/me` | 当前用户信息 |
-| POST | `/auth/heartbeat` | 心跳（封禁/过期返回 401/403） |
+| POST | `/auth/heartbeat` | 心跳（封禁/过期/被顶号返回 401/403） |
 | POST | `/auth/change-password` | 修改密码 |
+
+> 单设备 / 单会话：普通用户首次登录即绑定设备指纹（`users.device_id`），其他电脑登录返回 403；
+> 每次登录刷新 `users.session_id` 并写入 JWT 的 `sid`，旧 token 立即失效。换机或用户重装系统后，
+> 在管理后台「解绑设备」即可让其在任意电脑重新登录。
 
 **客户端（需登录）**
 
@@ -105,6 +110,7 @@ npm run dist:win
 | POST | `/admin/users` | 创建用户（固定 role=user） |
 | PUT | `/admin/users/{id}` | 改昵称 / 重置密码 |
 | POST | `/admin/users/{id}/ban` / `unban` | 封禁（带原因）/ 解封 |
+| POST | `/admin/users/{id}/unbind-device` | 解绑设备（清空绑定 + 作废当前会话） |
 | DELETE | `/admin/users/{id}` | 删除用户 |
 | PUT | `/admin/users/{id}/quota` | 个人日额度（null=恢复跟随整体） |
 | GET / PUT | `/admin/quota` | 整体默认日额度（PUT null=恢复环境变量默认） |

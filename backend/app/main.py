@@ -11,6 +11,7 @@ from .api.tasks import router as tasks_router
 from .api.resume_agent import router as resume_agent_router
 from .api.auth import router as auth_router
 from .api.updates import router as updates_router
+from .api.settings import router as settings_router
 from .core.auth_middleware import CloudAuthMiddleware
 from .core.cloud_auth import cloud_auth
 from .services import storage
@@ -45,6 +46,7 @@ app.include_router(auth_router)
 app.include_router(tasks_router)
 app.include_router(resume_agent_router, prefix="/agent")
 app.include_router(updates_router)
+app.include_router(settings_router)
 
 
 @app.get("/health")

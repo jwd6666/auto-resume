@@ -33,3 +33,18 @@ def _migrate_add_columns() -> None:
         if "daily_token_quota" not in cols:
             with engine.begin() as conn:
                 conn.execute(text("ALTER TABLE users ADD COLUMN daily_token_quota INTEGER"))
+        # 单设备 / 单会话约束所需字段
+        new_cols = {
+            "device_id": "VARCHAR(64)",
+            "device_name": "VARCHAR(128) DEFAULT ''",
+            "device_bound_at": "DATETIME",
+            "session_id": "VARCHAR(64)",
+        }
+        for name, ddl in new_cols.items():
+            if name not in cols:
+                with engine.begin() as conn:
+                    conn.execute(text(f"ALTER TABLE users ADD COLUMN {name} {ddl}"))
+        with engine.begin() as conn:
+            conn.execute(
+                text("CREATE INDEX IF NOT EXISTS ix_users_device_id ON users (device_id)")
+            )

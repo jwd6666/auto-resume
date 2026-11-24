@@ -387,6 +387,11 @@ function actionBtns(u) {
     btns += ban;
   }
   btns += `<button class="btn btn-ghost text-xs" onclick="resetPass(${u.id},'${esc(u.account)}')">重置密码</button>`;
+  if (u.role !== 'admin' && u.device_bound_at) {
+    const dev = esc(u.device_name || '未知设备');
+    btns += `<div class="text-[10px] text-slate-500 mt-1">设备：${dev}</div>`
+      + `<button class="btn btn-ghost text-xs mt-1" onclick="unbindDevice(${u.id},'${dev}')">解绑设备</button>`;
+  }
   if (!isMe) {
     btns += `<button class="btn btn-danger text-xs" onclick="deleteUser(${u.id},'${esc(u.account)}')">删除</button>`;
   }
@@ -420,6 +425,10 @@ async function banUser(id, account) {
 async function unbanUser(id) {
   if (!confirm('确认解封？')) return;
   try { await api(`/admin/users/${id}/unban`, { method: 'POST' }); await Promise.all([loadStats(), loadUsers()]); } catch (e) { alert(e.message); }
+}
+async function unbindDevice(id, device) {
+  if (!confirm(`确认解绑 ${id} 号用户当前绑定的设备（${device}）？\n解绑后该账号可在新电脑登录，现有登录会立即失效。`)) return;
+  try { await api(`/admin/users/${id}/unbind-device`, { method: 'POST' }); await loadUsers(); } catch (e) { alert(e.message); }
 }
 async function resetPass(id, account) {
   const pw = prompt(`重置 ${account} 的密码（留空取消，输入 123456 等简单密码亦可）：`);

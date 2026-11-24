@@ -17,6 +17,7 @@ from typing import Any
 import httpx
 
 from .config import CLOUD_SERVER_URL, DATA_DIR
+from .device import device_headers
 from .updates import update_service
 
 logger = logging.getLogger("autoresume.cloud_auth")
@@ -45,6 +46,8 @@ class CloudAuth:
     def __init__(self) -> None:
         self.status: str = STATUS_NOT_LOGGED_IN
         self.ban_reason: str | None = None
+        # 被动登出原因（如账号在其他设备登录），展示在登录页
+        self.notice: str | None = None
         self.user_info: dict[str, Any] | None = None
         self._token: str | None = None
         self._last_heartbeat_ok: dt.datetime | None = None
@@ -66,6 +69,7 @@ class CloudAuth:
             "status": self.status,
             "user": self.user_info,
             "ban_reason": self.ban_reason,
+            "notice": self.notice,
             "cloud_server": CLOUD_SERVER_URL,
         }
 
@@ -78,6 +82,7 @@ class CloudAuth:
                     resp = await client.post(
                         f"{CLOUD_SERVER_URL}/auth/login",
                         json={"account": account, "password": password},
+                        headers=device_headers(),
                     )
             except httpx.HTTPError as e:
                 raise CloudAuthError(f"无法连接服务器：{e}", 502)
@@ -93,6 +98,16 @@ class CloudAuth:
 
     async def logout(self) -> dict[str, Any]:
         async with self._lock:
+            # 先通知云端注销会话，使该 token 立即失效（断网时忽略）
+            if self._token:
+                try:
+                    async with httpx.AsyncClient(timeout=8) as client:
+                        await client.post(
+                            f"{CLOUD_SERVER_URL}/auth/logout",
+                            headers={"Authorization": f"Bearer {self._token}", **device_headers()},
+                        )
+                except httpx.HTTPError:
+                    pass
             self._reset()
             self._persist_session()
             self._stop_heartbeat()
@@ -139,8 +154,9 @@ class CloudAuth:
             self.ban_reason = self._error_detail(resp)
             logger.warning("账户已被封禁")
         else:
-            # token 过期等
-            self._reset()
+            # token 过期 / 已在其他设备登录
+            self._reset(notice=self._error_detail(resp))
+            self._persist_session()
 
     async def _refresh_user_info(self) -> None:
         try:
@@ -199,30 +215,33 @@ class CloudAuth:
             self.ban_reason = self._error_detail(resp)
             logger.warning("心跳检测到账户被封禁")
         elif resp.status_code == 401:
-            self._reset()
-            logger.warning("会话已过期，要求重新登录")
+            self._reset(notice=self._error_detail(resp))
+            self._persist_session()
+            logger.warning("会话已失效，要求重新登录：%s", self.notice)
 
     # ---------- 内部工具 ----------
 
     def _auth_headers(self) -> dict[str, str]:
         if not self._token:
             raise CloudAuthError("未登录", 401)
-        return {"Authorization": f"Bearer {self._token}"}
+        return {"Authorization": f"Bearer {self._token}", **device_headers()}
 
     def _apply_login(self, token: str, user: dict[str, Any]) -> None:
         self._token = token
         self.user_info = user
         self.status = STATUS_ACTIVE
         self.ban_reason = None
+        self.notice = None
         self._last_heartbeat_ok = dt.datetime.utcnow()
         self._persist_session()
         update_service.start_periodic_check(self.current_token)
 
-    def _reset(self) -> None:
+    def _reset(self, notice: str | None = None) -> None:
         self._token = None
         self.user_info = None
         self.status = STATUS_NOT_LOGGED_IN
         self.ban_reason = None
+        self.notice = notice
         self._last_heartbeat_ok = None
 
     def _persist_session(self) -> None:

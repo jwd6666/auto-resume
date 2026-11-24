@@ -1,22 +1,26 @@
 import { useState } from 'react';
-import { Bot, Loader2, Lock, LogIn, User, ShieldAlert } from 'lucide-react';
+import { Bot, Info, Loader2, Lock, LogIn, User, ShieldAlert } from 'lucide-react';
 import { authApi } from '../../api/authApi';
 import { RegisterPage } from './RegisterPage';
 
 interface LoginPageProps {
   initialStatus: 'not_logged_in' | 'banned' | null;
   banReason?: string | null;
+  /** 被动退出原因（如账号在其他电脑登录），展示为提示条 */
+  notice?: string | null;
   onLoggedIn: () => void;
   onSkip?: () => void;
 }
 
-export function LoginPage({ initialStatus, banReason, onLoggedIn, onSkip }: LoginPageProps) {
+export function LoginPage({ initialStatus, banReason, notice, onLoggedIn, onSkip }: LoginPageProps) {
   const [account, setAccount] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showRegister, setShowRegister] = useState(false);
+  const [dismissedNotice, setDismissedNotice] = useState(false);
   const banned = initialStatus === 'banned';
+  const noticeText = dismissedNotice ? null : notice;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -58,6 +62,23 @@ export function LoginPage({ initialStatus, banReason, onLoggedIn, onSkip }: Logi
               {banReason && <div className="text-red-400/80 mt-0.5">{banReason}</div>}
               <div className="text-slate-500 mt-0.5">如有疑问请联系管理员，或使用其他账号登录</div>
             </div>
+          </div>
+        )}
+
+        {/* 被动退出提示（如账号在其他电脑登录） */}
+        {noticeText && !banned && (
+          <div className="card p-3 mb-3 flex items-start gap-2 border-amber-500/30">
+            <Info size={16} className="text-amber-400 shrink-0 mt-0.5" />
+            <div className="text-xs text-amber-200 leading-relaxed flex-1">
+              <div className="font-semibold">登录已失效</div>
+              <div className="text-amber-300/80 mt-0.5">{noticeText}</div>
+            </div>
+            <button
+              onClick={() => setDismissedNotice(true)}
+              className="shrink-0 text-[11px] text-amber-400/70 hover:text-amber-300 transition-colors"
+            >
+              知道了
+            </button>
           </div>
         )}
 

@@ -39,9 +39,15 @@
 
 建议 18 或更高版本（LTS 优先）。
 
-### 3. Chrome 浏览器
+### 3. Chrome 内核（可选）
 
-Playwright 默认通过 `channel="chrome"` 调用本机 Chrome；如果没有 Chrome 也可以改成下载 Chromium（见下方"可选"）。
+应用**不要求用户安装 Chrome**：打包时会把 Chrome for Testing 一并内置（官方 Chrome 二进制，允许随产品分发），
+所以用户装完即用。运行时按「系统设置 → 浏览器内核」解析：
+
+- **自动（推荐）**：本机装了 Google Chrome 就用本机（版本最新），没装就用内置；
+- **仅本机 Chrome** / **仅内置 Chrome**：强制走某一边，缺失时自动回退并给出提示。
+
+开发期直接用本机 Chrome 即可；要验证「用户零安装」这条路径，先执行 `npm run build:browser:update` 把内置内核拉下来（约 400 MB）。
 
 ---
 
@@ -66,11 +72,12 @@ cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-playwright install chromium
+# 可选：仅在开发期想用 patchright 自带浏览器时需要
+python -m patchright install chromium
 cd ..
 ```
 
-> 如果你**已经装了 Chrome**，`playwright install chromium` 这一步可以省略；automator 会优先使用本机 Chrome。
+> 运行时不依赖这一步：内核由「浏览器内核」设置解析（本机 Chrome 优先，内置 Chrome for Testing 兜底）。
 
 ---
 
@@ -311,9 +318,10 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 pip install pyinstaller==6.10.0
-python -m patchright install chromium
 cd ..
 npm run install:all
+# 首次打包或需要升级内置内核时执行（拉取当前 Chrome for Testing stable）
+npm run build:browser:update
 ```
 
 打包：

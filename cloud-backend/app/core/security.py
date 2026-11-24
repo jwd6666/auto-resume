@@ -21,7 +21,7 @@ def verify_password(plain: str, hashed: str) -> bool:
         return False
 
 
-def create_token(user_id: int, role: str) -> str:
+def create_token(user_id: int, role: str, session_id: str | None = None) -> str:
     now = dt.datetime.now(dt.timezone.utc)
     payload = {
         "sub": str(user_id),
@@ -30,6 +30,9 @@ def create_token(user_id: int, role: str) -> str:
         "exp": now + dt.timedelta(seconds=JWT_EXPIRE_SECONDS),
         "jti": uuid.uuid4().hex,
     }
+    # sid 与用户表 session_id 对应：换设备登录会刷新，旧 token 立即失效
+    if session_id:
+        payload["sid"] = session_id
     return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
 
 

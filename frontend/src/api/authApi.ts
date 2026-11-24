@@ -17,6 +17,8 @@ export interface AuthStatus {
   status: 'not_logged_in' | 'active' | 'banned';
   user: AuthUser | null;
   ban_reason: string | null;
+  /** 被动退出原因（如账号在其他电脑登录） */
+  notice?: string | null;
   cloud_server: string;
 }
 

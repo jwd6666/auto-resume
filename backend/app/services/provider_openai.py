@@ -16,6 +16,8 @@ try:
 except ImportError:
     httpx = None  # type: ignore
 
+from ..core.device import device_headers
+
 
 async def _stream_openai_compat(
     base_url: str,
@@ -98,6 +100,7 @@ async def stream_cloud_chat(
             headers={
                 "Authorization": f"Bearer {token}",
                 "Content-Type": "application/json",
+                **device_headers(),
             },
         ) as resp:
             if resp.status_code != 200:

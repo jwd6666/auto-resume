@@ -23,6 +23,12 @@ class User(Base):
     ban_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     # 个人每日 token 额度覆盖（NULL=跟随整体默认额度）
     daily_token_quota: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # 单设备绑定：首次登录设备的指纹（sha256 前 40 位），NULL=尚未绑定
+    device_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    device_name: Mapped[str] = mapped_column(String(128), default="")
+    device_bound_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
+    # 当前有效会话 id（写入 JWT 的 sid）；换设备登录时刷新，旧 token 立即作废
+    session_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime, default=dt.datetime.utcnow)
     last_login_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
     last_heartbeat_at: Mapped[dt.datetime | None] = mapped_column(DateTime, nullable=True)
