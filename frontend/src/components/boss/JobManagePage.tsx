@@ -6,6 +6,7 @@ import {
 import clsx from 'clsx';
 import { agentApi, type Job, type GreetedItem } from '../../api/agentApi';
 import { useJobs } from '../../store/useJobs';
+import { PageHeader } from '../common/PageHeader';
 
 const EMPTY_FORM = { title: '', content: '' };
 
@@ -242,37 +243,30 @@ export function JobManagePage() {
 
   return (
     <div className="p-5 h-full flex flex-col animate-fade-in">
-      <div className="flex items-center justify-between mb-4">
-        <div>
-          <h1 className="text-xl font-bold text-slate-100">岗位管理</h1>
-          <p className="text-sm text-slate-500 mt-0.5">管理岗位列表，点击岗位可加载到职位分析</p>
-        </div>
-        <div className="flex items-center gap-2">
-          {jobs.length > 0 && (
-            <button
-              onClick={() => { setBatchMode(m => !m); setChecked(new Set()); if (editingId) cancelEdit(); }}
-              className={clsx(
-                'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
-                batchMode ? 'bg-accent-blue/20 text-accent-blue' : 'bg-surface-800/60 text-slate-400 hover:text-slate-200 hover:bg-surface-700/60',
-              )}
-            >
-              <Trash2 size={13} /> {batchMode ? '退出批量' : '批量删除'}
+      <PageHeader
+        icon={<Briefcase size={24} />}
+        accent="sky"
+        title="岗位管理"
+        subtitle="管理岗位列表，点击岗位可加载到职位分析"
+        actions={
+          <>
+            {jobs.length > 0 && (
+              <button
+                onClick={() => { setBatchMode(m => !m); setChecked(new Set()); if (editingId) cancelEdit(); }}
+                className={clsx('pill-btn', batchMode ? 'pill-blue' : 'pill-soft')}
+              >
+                <Trash2 size={13} /> {batchMode ? '退出批量' : '批量删除'}
+              </button>
+            )}
+            <button onClick={() => { setShowAdd(true); setShowBatchAdd(false); }} className="pill-btn pill-teal">
+              <Plus size={14} /> 新增岗位
             </button>
-          )}
-          <button
-            onClick={() => { setShowAdd(true); setShowBatchAdd(false); }}
-            className="btn-primary"
-          >
-            <Plus size={14} /> 新增岗位
-          </button>
-          <button
-            onClick={() => { setShowBatchAdd(true); setShowAdd(false); }}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-800/60 text-slate-400 hover:text-slate-200 hover:bg-surface-700/60 text-xs font-medium transition-colors"
-          >
-            <Upload size={13} /> 批量新增
-          </button>
-        </div>
-      </div>
+            <button onClick={() => { setShowBatchAdd(true); setShowAdd(false); }} className="pill-btn pill-soft">
+              <Upload size={13} /> 批量新增
+            </button>
+          </>
+        }
+      />
 
       {batchMode && (
         <div className="flex items-center gap-2 mb-3 px-3 py-2 rounded-lg bg-accent-blue/10 border border-accent-blue/25 animate-fade-in">

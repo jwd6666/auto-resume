@@ -4,7 +4,8 @@ import {
 } from 'lucide-react';
 import clsx from 'clsx';
 import { agentApi, type GreetedItem } from '../../api/agentApi';
-import { platformLabel } from '../../constants/platforms';
+import { platformBadgeClass, platformLabel } from '../../constants/platforms';
+import { PageHeader } from '../common/PageHeader';
 
 function formatTime(iso: string) {
   if (!iso) return '';
@@ -78,32 +79,23 @@ export function GreetedListPage() {
 
   return (
     <div className="p-5 h-full flex flex-col animate-fade-in">
-      <div className="flex items-center justify-between mb-4">
-        <div>
-          <h1 className="text-xl font-bold text-slate-100 flex items-center gap-2">
-            <MessageSquare size={20} className="text-accent-blue" />
-            招呼/投递列表
-          </h1>
-          <p className="text-sm text-slate-500 mt-0.5">近 3 天已打招呼 / 已投递的岗位记录</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={load}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-surface-800/60 text-slate-400 hover:text-slate-200 hover:bg-surface-700/60 text-xs font-medium transition-colors"
-          >
-            刷新
-          </button>
-          <button
-            onClick={() => { setBatchMode(m => !m); setChecked(new Set()); }}
-            className={clsx(
-              'flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors',
-              batchMode ? 'bg-accent-blue/20 text-accent-blue' : 'bg-surface-800/60 text-slate-400 hover:text-slate-200 hover:bg-surface-700/60',
-            )}
-          >
-            <Trash2 size={13} /> 批量删除
-          </button>
-        </div>
-      </div>
+      <PageHeader
+        icon={<MessageSquare size={24} />}
+        accent="teal"
+        title="招呼/投递列表"
+        subtitle="近 3 天已打招呼 / 已投递的岗位记录"
+        actions={
+          <>
+            <button onClick={load} className="pill-btn pill-soft">刷新</button>
+            <button
+              onClick={() => { setBatchMode(m => !m); setChecked(new Set()); }}
+              className={clsx('pill-btn', batchMode ? 'pill-blue' : 'pill-soft')}
+            >
+              <Trash2 size={13} /> 批量删除
+            </button>
+          </>
+        }
+      />
 
       {batchMode && (
         <div className="flex items-center gap-2 mb-3 px-3 py-2 rounded-lg bg-accent-blue/10 border border-accent-blue/25 animate-fade-in">
@@ -175,14 +167,7 @@ export function GreetedListPage() {
                         )}
                         <div className="flex-1 min-w-0 flex items-center gap-1.5">
                           <p className="text-sm font-medium text-slate-200 truncate">{item.title || '未知岗位'}</p>
-                          <span
-                            className={clsx(
-                              'shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium',
-                              item.platform === 'zhilian'
-                                ? 'bg-violet-500/15 text-violet-300'
-                                : 'bg-sky-500/15 text-sky-300',
-                            )}
-                          >
+                          <span className={clsx('shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium', platformBadgeClass(item.platform))}>
                             {platformLabel(item.platform)}
                           </span>
                         </div>
