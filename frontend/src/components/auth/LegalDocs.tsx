@@ -96,8 +96,7 @@ export function LegalDocModal({ open, initial = 'terms', onClose, onAgree }: Leg
   return (
     <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" onClick={onClose}>
       <div
-        className="w-full max-w-2xl max-h-[86vh] rounded-xl border border-slate-700 flex flex-col overflow-hidden"
-        style={{ background: '#0b1220' }}
+        className="w-full max-w-2xl max-h-[86vh] rounded-2xl border border-slate-700 bg-slate-900 flex flex-col overflow-hidden shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-4 py-3 border-b border-slate-800">
@@ -108,7 +107,7 @@ export function LegalDocModal({ open, initial = 'terms', onClose, onAgree }: Leg
                 onClick={() => setActive(d.key)}
                 className={`px-3 py-1.5 rounded-lg text-xs transition-colors ${
                   d.key === active
-                    ? 'bg-sky-500/15 text-sky-300'
+                    ? 'bg-sky-500/15 text-sky-600 dark:text-sky-300 font-medium'
                     : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
                 }`}
               >

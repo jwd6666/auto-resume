@@ -1,0 +1,40 @@
+# PyInstaller Windows 版本资源模板
+# 用法：pyinstaller --version-file build-assets/version_info.txt ...
+#
+# 作用：给 exe 写入 公司名/产品名/版本号/版权，避免成为「无版本信息的匿名程序」。
+# 杀软对缺少版本资源的 exe 评分明显更差，这一步是降误报的基础动作。
+#
+# 版本号变更时，只需改下面的 filevers / prodvers 与字符串里的版本号。
+
+VSVersionInfo(
+  ffi=FixedFileInfo(
+    filevers=(0, 2, 3, 0),
+    prodvers=(0, 2, 3, 0),
+    mask=0x3f,
+    flags=0x0,
+    OS=0x40004,
+    fileType=0x1,
+    subtype=0x0,
+    date=(0, 0)
+  ),
+  kids=[
+    StringFileInfo(
+      [
+        StringTable(
+          '080404B0',
+          [
+            StringStruct('CompanyName', 'AutoResume'),
+            StringStruct('FileDescription', 'BOSS自动招呼助手 本地服务'),
+            StringStruct('FileVersion', '0.2.3.0'),
+            StringStruct('InternalName', 'auto-resume-backend'),
+            StringStruct('LegalCopyright', 'Copyright (C) 2026 AutoResume. All rights reserved.'),
+            StringStruct('OriginalFilename', 'auto-resume-backend.exe'),
+            StringStruct('ProductName', 'BOSS自动招呼助手'),
+            StringStruct('ProductVersion', '0.2.3.0')
+          ]
+        )
+      ]
+    ),
+    VarFileInfo([VarStruct('Translation', [2052, 1200])])
+  ]
+)

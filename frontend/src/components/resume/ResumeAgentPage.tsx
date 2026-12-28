@@ -307,20 +307,25 @@ export function ResumeAgentPage() {
 
   return (
     <div className="h-full flex flex-col overflow-hidden">
-      <div className="shrink-0 px-5 pt-4 pb-3 border-b border-slate-700/30">
-        <div className="flex items-center justify-between mb-2">
-          <div>
-            <h1 className="text-xl font-bold text-slate-100 flex items-center gap-2">
-              简历优化 Agent
-              <span className="text-xs px-1.5 py-0.5 rounded bg-accent-blue/20 text-accent-blue font-normal">AI修改</span>
-            </h1>
-            <p className="text-sm text-slate-500 mt-0.5">AI一键生成简历 → 智能修改 → 导出</p>
-            <p className="text-[11px] text-amber-400/70 mt-0.5">
-              提示：生成/修改简历时，你的简历与岗位内容会发送给当前所选的 AI 模型服务商处理。
-            </p>
+      <div className="shrink-0 card relative z-30 mx-5 mt-5 mb-3 p-4">
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-3.5">
+            <div className="p-3 rounded-xl bg-purple-500 text-white shadow-lg shadow-purple-500/25 shrink-0">
+              <FileText size={22} />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-bold tracking-tight text-slate-100">简历优化 Agent</h1>
+                <span className="badge-new">AI修改</span>
+              </div>
+              <p className="text-sm text-slate-500 mt-0.5">AI一键生成简历 → 智能修改 → 导出</p>
+              <p className="text-[11px] text-amber-600 dark:text-amber-400/80 mt-0.5">
+                提示：生成/修改简历时，你的简历与岗位内容会发送给当前所选的 AI 模型服务商处理。
+              </p>
+            </div>
           </div>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 flex-wrap pt-3 border-t border-slate-800">
           <button
             onClick={() => setJobModalOpen(true)}
             className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-slate-700/40 bg-surface-800/40 hover:bg-surface-700/40 transition-colors text-sm"
@@ -534,7 +539,7 @@ export function ResumeAgentPage() {
           />
         )}
 
-        <div className="flex-1 min-w-[300px] min-h-0 flex flex-col overflow-hidden relative">
+        <div className="flex-1 min-w-[300px] min-h-0 flex flex-col overflow-hidden relative z-0">
           <BrowserPreview
             ref={browserPreviewRef}
             resume={resume}
@@ -546,6 +551,7 @@ export function ResumeAgentPage() {
             onRestyle={() => setRestyleModalOpen(true)}
             sidebarCollapsed={chatCollapsed}
             onToggleSidebar={() => setChatCollapsed(c => !c)}
+
           />
           <GenerateResumeInline
             job={job}

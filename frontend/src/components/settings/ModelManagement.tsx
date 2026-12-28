@@ -1,6 +1,7 @@
 /** 模型管理 — 官方模板（云端直连，开箱即用） + 我的模型（本地 sidecar） */
 import { useEffect, useState } from 'react';
-import { Check, Cloud, Loader2, Zap, Plus, Trash2, Pencil, ListChecks, Shield, User } from 'lucide-react';
+import { Check, Cloud, Loader2, Zap, Plus, Trash2, Pencil, ListChecks, Shield, User, Cpu } from 'lucide-react';
+import { PageHeader } from '../common/PageHeader';
 import { agentApi, type SettingsInfo, type CustomModel } from '../../api/agentApi';
 import { authApi } from '../../api/authApi';
 import { AddModelModal, type CustomModelData } from './AddModelModal';
@@ -219,36 +220,36 @@ export function ModelManagement() {
 
   return (
     <div className="p-5 h-full flex flex-col animate-fade-in">
-      <div className="flex items-center justify-between mb-4">
-        <div>
-          <h1 className="text-xl font-bold text-slate-100">模型管理</h1>
-          <p className="text-sm text-slate-500 mt-0.5">选择 AI 模型，选中即激活</p>
-          <p className="text-[11px] text-amber-400/70 mt-1">
-            提示：使用 AI 功能时，你的简历与岗位内容会发送给所选模型的服务商；官方模型经云端服务器代理转发。
-          </p>
-        </div>
-        <button
-          onClick={() => {
-            if (!loggedIn) {
-              alert('添加自己的模型需要先登录');
-              requestLogin();
-              return;
-            }
-            setCloudImportData(null);
-            setShowAddModal(true);
-          }}
-          className="btn-primary"
-        >
-          <Plus size={14} /> 添加模型
-        </button>
-      </div>
+      <PageHeader
+        icon={<Cpu size={24} />}
+        accent="indigo"
+        title="模型管理"
+        subtitle="选择 AI 模型，选中即激活"
+        note="提示：使用 AI 功能时，你的简历与岗位内容会发送给所选模型的服务商；官方模型经云端服务器代理转发。"
+        actions={
+          <button
+            onClick={() => {
+              if (!loggedIn) {
+                alert('添加自己的模型需要先登录');
+                requestLogin();
+                return;
+              }
+              setCloudImportData(null);
+              setShowAddModal(true);
+            }}
+            className="pill-btn pill-blue"
+          >
+            <Plus size={14} /> 添加模型
+          </button>
+        }
+      />
 
-      {/* Tab */}
-      <div className="flex items-center gap-1 mb-4 p-1 bg-surface-800/40 rounded-lg">
+      {/* Tab（get_jobs 胶囊页签） */}
+      <div className="flex items-center gap-1 mb-4 p-1 bg-surface-800/80 rounded-full self-start">
         <button
           onClick={() => { setActiveTab('cloud'); if (loggedIn) loadCloudTemplates(); }}
-          className={`flex items-center gap-1.5 px-4 py-2 rounded-md text-sm font-medium transition-colors ${
-            activeTab === 'cloud' ? 'bg-surface-700/80 text-slate-100' : 'text-slate-500 hover:text-slate-300'
+          className={`flex items-center gap-1.5 px-5 py-2 rounded-full text-sm font-medium transition-all ${
+            activeTab === 'cloud' ? 'bg-white dark:bg-indigo-500 text-indigo-600 dark:text-white shadow-sm' : 'text-slate-500 hover:text-slate-300'
           }`}
         >
           <Shield size={14} />
@@ -258,8 +259,8 @@ export function ModelManagement() {
         </button>
         <button
           onClick={() => setActiveTab('mine')}
-          className={`flex items-center gap-1.5 px-4 py-2 rounded-md text-sm font-medium transition-colors ${
-            activeTab === 'mine' ? 'bg-surface-700/80 text-slate-100' : 'text-slate-500 hover:text-slate-300'
+          className={`flex items-center gap-1.5 px-5 py-2 rounded-full text-sm font-medium transition-all ${
+            activeTab === 'mine' ? 'bg-white dark:bg-indigo-500 text-indigo-600 dark:text-white shadow-sm' : 'text-slate-500 hover:text-slate-300'
           }`}
         >
           <User size={14} />

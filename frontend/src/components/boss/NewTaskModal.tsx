@@ -1,18 +1,27 @@
 import { useEffect, useRef, useState } from 'react';
-import { X, Plus, Save, Trash2, Pencil, Settings, ChevronDown, Check, Cpu, Image as ImageIcon, User, RefreshCw, FileText } from 'lucide-react';
-import { api, type AIConfig, type PlatformKey, type ResumeItem, type SubTask, type TaskCreatePayload, type TaskInfo } from '../../api/client';
+import {
+  X, Plus, Save, Trash2, Settings, ChevronDown, ChevronUp, Check, Cpu,
+  Image as ImageIcon, User, RefreshCw, FileText, LogIn, Layers, ArrowUpDown,
+} from 'lucide-react';
+import {
+  api, platformApi,
+  type AIConfig, type ExecMode, type JobFilter, type PlatformAccountStatus,
+  type PlatformKey, type PlatformTarget, type ResumeItem, type SubTask,
+  type TaskCreatePayload, type TaskInfo,
+} from '../../api/client';
 import { agentApi, type SettingsInfo, type CustomModel } from '../../api/agentApi';
 import { authApi } from '../../api/authApi';
-import { CITY_OPTIONS, ZHILIAN_CITY_OPTIONS } from '../../constants/cities';
-import { PLATFORM_META, platformMeta } from '../../constants/platforms';
-import { PersonalInfoModal, loadPersonalInfo, buildPersonalInfoText } from './PersonalInfoModal';
+import { CITY_OPTIONS } from '../../constants/cities';
+import {
+  COMMON_CITY_OPTIONS, PLATFORM_META, PLATFORM_ORDER, normalizePlatformKey, platformBadgeClass,
+} from '../../constants/platforms';
+import { PersonalInfoModal, buildPersonalInfoText } from './PersonalInfoModal';
 import clsx from 'clsx';
 
 interface Props {
   open: boolean;
   onClose: () => void;
   onCreated: (taskId: string) => Promise<void> | void;
-  /** 编辑模式：传入要编辑的任务，标题/按钮文案会切换；保存走 PUT 而非 POST */
   editing?: TaskInfo | null;
 }
 
@@ -25,7 +34,6 @@ const SALARY_OPTIONS = [
   { v: '406', label: '20-50K' },
   { v: '407', label: '50K 以上' },
 ];
-
 const EXP_OPTIONS = [
   { v: '', label: '不限' },
   { v: '102', label: '在校生' },
@@ -37,7 +45,6 @@ const EXP_OPTIONS = [
   { v: '106', label: '5-10 年' },
   { v: '107', label: '10 年以上' },
 ];
-
 const DEGREE_OPTIONS = [
   { v: '', label: '不限' },
   { v: '209', label: '初中及以下' },
@@ -48,7 +55,6 @@ const DEGREE_OPTIONS = [
   { v: '204', label: '硕士' },
   { v: '205', label: '博士' },
 ];
-
 const SCALE_OPTIONS = [
   { v: '', label: '不限' },
   { v: '301', label: '0-20 人' },
@@ -60,164 +66,215 @@ const SCALE_OPTIONS = [
 ];
 
 interface ProviderConfig {
-  name: string;
-  name_cn: string;
-  type: string;
-  base_url?: string;
-  env_key: string;
-  models: { id: string; name: string; multimodal?: boolean }[];
-  default_model: string;
+  name: string; name_cn: string; type: string; base_url?: string; env_key: string;
+  models: { id: string; name: string; multimodal?: boolean }[]; default_model: string;
 }
-
-interface ModelOption {
-  providerKey: string;
-  modelId: string;
-  label: string;
-  hasKey: boolean;
-}
+interface ModelOption { providerKey: string; modelId: string; label: string; hasKey: boolean; }
 
 interface SubFormState {
   keyword: string;
-  /** BOSS 城市码（如 100010000 = 全国）；与智联城市分开存，互不覆盖 */
-  cityBoss: string;
-  /** 智联城市（中文名，空 = 全国）；与 BOSS 城市码互不相干 */
-  cityZhilian: string;
+  /** 统一中文城市名（空=全国），后端各平台自动映射编码 */
+  city: string;
   salary: string;
   experience: string;
   degree: string;
   scale: string;
   exclude: string;
+  filterDeadHr: boolean;
+  minSalary: string;
   limit: number;
 }
 
-const newSub = (): SubFormState => ({
-  keyword: '',
-  cityBoss: '100010000',
-  cityZhilian: '',
-  salary: '',
-  experience: '',
-  degree: '',
-  scale: '',
-  exclude: '',
-  limit: 10,
+interface PlatformFormState {
+  dailyLimit: number;
+  subs: SubFormState[];
+  resumeName: string;
+  greetImage: string | null;
+  greetings: string;
+  aiEnabled: boolean;
+  aiMatchEnabled: boolean;
+  aiProvider: string;
+  aiModel: string;
+  aiResume: string;
+  aiExpectJd: string;
+}
+
+const newSub = (limit = 10): SubFormState => ({
+  keyword: '', city: '', salary: '', experience: '', degree: '', scale: '',
+  exclude: '', filterDeadHr: false, minSalary: '', limit,
 });
 
+const newPlatformForm = (p: PlatformKey): PlatformFormState => ({
+  dailyLimit: PLATFORM_META[p].defaultDailyLimit,
+  subs: [newSub(Math.min(20, PLATFORM_META[p].defaultDailyLimit))],
+  resumeName: '',
+  greetImage: null,
+  greetings: '',
+  aiEnabled: false,
+  aiMatchEnabled: false,
+  aiProvider: 'deepseek',
+  aiModel: '',
+  aiResume: '',
+  aiExpectJd: '',
+});
+
+const defaultForms = (): Record<PlatformKey, PlatformFormState> => ({
+  boss: newPlatformForm('boss'),
+  zhilian: newPlatformForm('zhilian'),
+  job51: newPlatformForm('job51'),
+  liepin: newPlatformForm('liepin'),
+});
+
+function filterToSubForm(f: JobFilter, limit: number): SubFormState {
+  const raw = f.city_boss || f.city || f.city_zhilian || '';
+  const city = raw
+    ? (/^\d{6,}$/.test(raw) ? (CITY_OPTIONS.find((o) => o.v === raw)?.label || '') : raw)
+    : '';
+  return {
+    keyword: f.keyword || '',
+    city,
+    salary: f.salary || '',
+    experience: f.experience || '',
+    degree: f.degree || '',
+    scale: f.scale || '',
+    exclude: (f.exclude_keywords || []).join(', '),
+    filterDeadHr: !!f.filter_dead_hr,
+    minSalary: f.min_salary_k != null ? String(f.min_salary_k) : '',
+    limit: limit || 10,
+  };
+}
+
 export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
-  const [platform, setPlatform] = useState<PlatformKey>('boss');
   const [name, setName] = useState('');
-  const [subs, setSubs] = useState<SubFormState[]>([newSub()]);
-  const [greetings, setGreetings] = useState('');
-  const [interval, setInterval] = useState(5);
-  const [dailyTotal, setDailyTotal] = useState(150);
+  const [execMode, setExecMode] = useState<ExecMode>('parallel');
+  const [selected, setSelected] = useState<PlatformKey[]>(['boss']);
+  const [forms, setForms] = useState<Record<PlatformKey, PlatformFormState>>(defaultForms);
+  const [expanded, setExpanded] = useState<Record<PlatformKey, boolean>>({
+    boss: true, zhilian: true, job51: true, liepin: true,
+  });
+  const [interval, setIntervalSec] = useState(5);
   const [clickDelay, setClickDelay] = useState(5);
-  const [aiEnabled, setAiEnabled] = useState(false);
-  const [aiMatchEnabled, setAiMatchEnabled] = useState(false);
-  const [aiProvider, setAiProvider] = useState('deepseek');
-  const [aiModel, setAiModel] = useState('');
-  const [aiResume, setAiResume] = useState('');
-  const [aiExpectJd, setAiExpectJd] = useState('');
-  const [greetImage, setGreetImage] = useState<string | null>(null);
+
+  const [resumesByP, setResumesByP] = useState<Record<string, ResumeItem[]>>({});
+  const [resumeHintByP, setResumeHintByP] = useState<Record<string, string>>({});
+  const [resumeFetchedAtByP, setResumeFetchedAtByP] = useState<Record<string, string | null>>({});
+  const [resumeLoadingP, setResumeLoadingP] = useState<Record<string, boolean>>({});
+  const [loginStatusByP, setLoginStatusByP] = useState<Partial<Record<PlatformKey, PlatformAccountStatus>>>({});
+  const [loginStartingP, setLoginStartingP] = useState<Partial<Record<PlatformKey, boolean>>>({});
+
   const [imageUploading, setImageUploading] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
-  const [aiSettings, setAiSettings] = useState<SettingsInfo | null>(null);
+
+  const [, setAiSettings] = useState<SettingsInfo | null>(null);
   const [modelOptions, setModelOptions] = useState<ModelOption[]>([]);
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
+  const modelDropdownRef = useRef<HTMLDivElement>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [personalInfoOpen, setPersonalInfoOpen] = useState(false);
-  // 智联投递简历：任务里选哪份，投递时就用哪份（空=账号默认简历）
-  const [resumeName, setResumeName] = useState('');
-  const [resumeItems, setResumeItems] = useState<ResumeItem[]>([]);
-  const [resumeRefreshing, setResumeRefreshing] = useState(false);
-  const [resumeHint, setResumeHint] = useState<string | null>(null);
-  const [resumeFetchedAt, setResumeFetchedAt] = useState<string | null>(null);
 
   const reset = () => {
-    setPlatform('boss');
     setName('');
-    setSubs([newSub()]);
-    setGreetings('');
-    setInterval(5);
-    setDailyTotal(150);
+    setExecMode('parallel');
+    setSelected(['boss']);
+    setForms(defaultForms());
+    setExpanded({ boss: true, zhilian: true, job51: true, liepin: true });
+    setIntervalSec(5);
     setClickDelay(5);
-    setAiEnabled(false);
-    setAiMatchEnabled(false);
-    setAiProvider('deepseek');
-    setAiModel('');
-    setAiResume('');
-    setAiExpectJd('');
-    setGreetImage(null);
     setImageUploading(false);
     setImageError(null);
     setSubmitting(false);
     setError(null);
     setPersonalInfoOpen(false);
-    setResumeName('');
-    setResumeItems([]);
-    setResumeRefreshing(false);
-    setResumeHint(null);
-    setResumeFetchedAt(null);
   };
 
-  // 进入编辑模式时把 task 的字段灌入表单
   const loadFromTask = (t: TaskInfo) => {
-    setPlatform(t.platform || 'boss');
+    const next = defaultForms();
+    let sel: PlatformKey[] = [];
+    const applyTarget = (p: PlatformKey, target: Partial<PlatformTarget>) => {
+      const base = newPlatformForm(p);
+      const list = (target.sub_tasks && target.sub_tasks.length > 0)
+        ? target.sub_tasks
+        : (t.sub_tasks && t.sub_tasks.length > 0 ? t.sub_tasks : []);
+      next[p] = {
+        ...base,
+        dailyLimit: target.daily_limit || base.dailyLimit,
+        subs: list.length > 0 ? list.map((s) => filterToSubForm(s.filter, s.limit)) : base.subs,
+        resumeName: target.resume_name ?? (p === t.platform ? (t.resume_name || '') : ''),
+        greetImage: p === 'boss' ? (target.greet_image ?? (t.greet_image || null)) : null,
+        greetings: p === 'boss'
+          ? ((target.greetings && target.greetings.length > 0) ? target.greetings : (t.greetings || [])).join('\n')
+          : '',
+        aiEnabled: (target.ai_config ?? (p === 'boss' ? t.ai_config : null))?.enabled ?? false,
+        aiMatchEnabled: (target.ai_config ?? (p === 'boss' ? t.ai_config : null))?.match_enabled ?? false,
+        aiProvider: (target.ai_config ?? (p === 'boss' ? t.ai_config : null))?.provider || 'deepseek',
+        aiModel: (target.ai_config ?? (p === 'boss' ? t.ai_config : null))?.model || '',
+        aiResume: (target.ai_config ?? (p === 'boss' ? t.ai_config : null))?.resume || '',
+        aiExpectJd: (target.ai_config ?? (p === 'boss' ? t.ai_config : null))?.expect_jd || '',
+      };
+    };
+
+    if (t.platforms && t.platforms.length > 0) {
+      for (const target of t.platforms) {
+        const p = normalizePlatformKey(target.platform);
+        applyTarget(p, target);
+        if (target.enabled !== false) sel.push(p);
+      }
+      sel = PLATFORM_ORDER.filter((p) => sel.includes(p));
+      if (sel.length === 0) sel = ['boss'];
+    } else {
+      const p = normalizePlatformKey(t.platform);
+      applyTarget(p, { sub_tasks: t.sub_tasks, daily_limit: t.daily_limit });
+      sel = [p];
+    }
+    setForms(next);
+    setSelected(sel);
     setName(t.name);
-    setGreetings((t.greetings || []).join('\n'));
-    setInterval(t.interval_seconds);
-    setDailyTotal(t.daily_limit);
+    setExecMode(t.exec_mode || 'parallel');
+    setIntervalSec(t.interval_seconds || 5);
     setClickDelay(t.click_delay_seconds ?? 5);
-    const ai = t.ai_config;
-    setAiEnabled(ai?.enabled ?? false);
-    setAiMatchEnabled(ai?.match_enabled ?? false);
-    setAiProvider(ai?.provider || 'deepseek');
-    setAiModel(ai?.model || '');
-    setAiResume(ai?.resume || '');
-    setAiExpectJd(ai?.expect_jd || '');
-    setGreetImage(t.greet_image || null);
     setImageUploading(false);
     setImageError(null);
-    setResumeName(t.resume_name || '');
-    setResumeItems([]);
-    setResumeHint(null);
-    setResumeFetchedAt(null);
-    const list = (t.sub_tasks && t.sub_tasks.length > 0)
-      ? t.sub_tasks
-      : (t.filter ? [{ filter: t.filter, limit: t.daily_limit }] : []);
-    setSubs(
-      list.length > 0
-        ? list.map((s) => ({
-            keyword: s.filter.keyword || '',
-            // 两个平台的城市分开存：BOSS 用 9 位城市码（100010000=全国），智联用中文名（空=全国）。
-            // 老任务没有 city_boss/city_zhilian 时按现有 city 的类型推断，避免 BOSS 码流进智联
-            cityBoss: s.filter.city_boss
-              || ((s.filter.city && /^\d{6,}$/.test(s.filter.city)) ? s.filter.city : '100010000'),
-            cityZhilian: s.filter.city_zhilian
-              || ((s.filter.city && !/^\d{6,}$/.test(s.filter.city)) ? s.filter.city : ''),
-            salary: s.filter.salary || '',
-            experience: s.filter.experience || '',
-            degree: s.filter.degree || '',
-            scale: s.filter.scale || '',
-            exclude: (s.filter.exclude_keywords || []).join(', '),
-            limit: s.limit,
-          }))
-        : [newSub()]
-    );
     setSubmitting(false);
     setError(null);
+    setPersonalInfoOpen(false);
   };
 
   useEffect(() => {
     if (!open) { reset(); return; }
-    if (editing) loadFromTask(editing);
-    else reset();
+    if (editing) loadFromTask(editing); else reset();
   }, [open, editing]);
 
-  // 加载 AI 设置和模型列表（任一 AI 开关启用都需要模型列表）
+  // 弹窗打开期间：读取各平台简历缓存 + 轮询平台登录态
   useEffect(() => {
-    if (!open || (!aiEnabled && !aiMatchEnabled)) return;
-    agentApi.getSettings().then(s => {
+    if (!open) return;
+    let alive = true;
+    for (const p of PLATFORM_ORDER) {
+      if (PLATFORM_META[p].supportsResumeSelect) {
+        platformApi.resumes(p).then((r) => {
+          if (!alive) return;
+          setResumesByP((prev) => ({ ...prev, [p]: r.items || [] }));
+          setResumeHintByP((prev) => ({ ...prev, [p]: r.hint || '' }));
+          setResumeFetchedAtByP((prev) => ({ ...prev, [p]: r.fetched_at || null }));
+        }).catch(() => {});
+      }
+    }
+    const refreshStatus = () => {
+      for (const p of PLATFORM_ORDER) {
+        platformApi.status(p).then((s) => {
+          if (alive) setLoginStatusByP((prev) => ({ ...prev, [p]: s }));
+        }).catch(() => {});
+      }
+    };
+    refreshStatus();
+    const timer = window.setInterval(refreshStatus, 5000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [open]);
+
+  // BOSS AI 开关打开时加载可用模型列表
+  useEffect(() => {
+    if (!open || (!forms.boss.aiEnabled && !forms.boss.aiMatchEnabled)) return;    agentApi.getSettings().then((s) => {
       setAiSettings(s);
       const providers = s.providers as Record<string, ProviderConfig>;
       const customModels: CustomModel[] = s.custom_models || [];
@@ -225,92 +282,102 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
       for (const [key, pconfig] of Object.entries(providers)) {
         const hasKey = !!s.api_keys_set[key];
         for (const m of pconfig.models || []) {
-          opts.push({
-            providerKey: key,
-            modelId: m.id,
-            label: `${pconfig.name_cn} · ${m.name}`,
-            hasKey,
-          });
+          opts.push({ providerKey: key, modelId: m.id, label: `${pconfig.name_cn} · ${m.name}`, hasKey });
         }
       }
       for (const cm of customModels) {
         opts.push({
-          providerKey: `custom:${cm.id}`,
-          modelId: cm.model_id,
-          label: `自定义 · ${cm.display_name || cm.model_id}`,
-          hasKey: true,
+          providerKey: `custom:${cm.id}`, modelId: cm.model_id,
+          label: `自定义 · ${cm.display_name || cm.model_id}`, hasKey: true,
         });
       }
-      authApi.cloudModels().then(templates => {
+      authApi.cloudModels().then((templates) => {
         for (const tpl of templates) {
           opts.push({
-            providerKey: `cloud:${tpl.id}`,
-            modelId: tpl.model_id,
-            label: `官方 · ${tpl.display_name || tpl.model_id}`,
-            hasKey: true,
+            providerKey: `cloud:${tpl.id}`, modelId: tpl.model_id,
+            label: `官方 · ${tpl.display_name || tpl.model_id}`, hasKey: true,
           });
         }
-        setModelOptions(opts.filter(o => o.hasKey));
-      }).catch(() => {
-        setModelOptions(opts.filter(o => o.hasKey));
-      });
+        setModelOptions(opts.filter((o) => o.hasKey));
+      }).catch(() => setModelOptions(opts.filter((o) => o.hasKey)));
     }).catch(() => {});
-  }, [open, aiEnabled, aiMatchEnabled]);
+  }, [open, forms.boss.aiEnabled, forms.boss.aiMatchEnabled]);
 
-  const handleModelSelect = (opt: ModelOption) => {
-    setAiProvider(opt.providerKey);
-    setAiModel(opt.modelId);
-    setModelDropdownOpen(false);
+  // 模型下拉打开时：点击菜单外部关闭。用 document 监听而非全屏透明遮罩，
+  // 避免遮罩吃掉第一次点击导致输入框无法聚焦
+  useEffect(() => {
+    if (!modelDropdownOpen) return;
+    const onDocMouseDown = (e: MouseEvent) => {
+      if (modelDropdownRef.current && !modelDropdownRef.current.contains(e.target as Node)) {
+        setModelDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    return () => document.removeEventListener('mousedown', onDocMouseDown);
+  }, [modelDropdownOpen]);
+
+  if (!open) return null;
+
+  const selectedOrdered = execMode === 'serial'
+    ? selected // 轮投按用户勾选顺序执行
+    : PLATFORM_ORDER.filter((p) => selected.includes(p));
+
+  const togglePlatform = (p: PlatformKey) => {
+    setSelected((prev) => {
+      if (prev.includes(p)) return prev.filter((x) => x !== p);
+      // 新勾选的平台排在后面：串行轮投时即按勾选顺序依次执行
+      return [...prev, p];
+    });
+    setError(null);
   };
 
-  // 打开编辑（智联任务）时读缓存里的简历列表；创建模式没有 task_id，登录后才同步
-  useEffect(() => {
-    if (!open || !editing || editing.platform !== 'zhilian') return;
-    let alive = true;
-    api.getResumes(editing.id)
-      .then((r) => {
-        if (!alive) return;
-        setResumeItems(r.items || []);
-        setResumeHint(r.hint || null);
-        setResumeFetchedAt(r.fetched_at || null);
-      })
-      .catch(() => { if (alive) setResumeHint('读取简历缓存失败，可点右上角刷新重试'); });
-    return () => { alive = false; };
-  }, [open, editing]);
+  const updatePF = (p: PlatformKey, patch: Partial<PlatformFormState>) => {
+    setForms((prev) => ({ ...prev, [p]: { ...prev[p], ...patch } }));
+  };
+  const updateSub = (p: PlatformKey, idx: number, patch: Partial<SubFormState>) => {
+    setForms((prev) => ({
+      ...prev,
+      [p]: { ...prev[p], subs: prev[p].subs.map((s, i) => (i === idx ? { ...s, ...patch } : s)) },
+    }));
+  };
 
-  const handleRefreshResumes = async () => {
-    if (!editing) return;
-    setResumeRefreshing(true);
-    setResumeHint(null);
+  const handleRefreshResumes = async (p: PlatformKey) => {
+    setResumeLoadingP((prev) => ({ ...prev, [p]: true }));
+    setResumeHintByP((prev) => ({ ...prev, [p]: '' }));
     try {
-      const r = await api.refreshResumes(editing.id);
-      setResumeItems(r.items || []);
-      setResumeFetchedAt(r.fetched_at || null);
-      setResumeHint(r.hint || null);
-      if ((r.items || []).length === 0) {
-        setResumeHint(r.hint || '没抓到简历：请确认账号里已有简历，或直接在下方手动输入名称');
-      }
+      const r = await platformApi.refreshResumes(p);
+      setResumesByP((prev) => ({ ...prev, [p]: r.items || [] }));
+      setResumeFetchedAtByP((prev) => ({ ...prev, [p]: r.fetched_at || null }));
+      setResumeHintByP((prev) => ({ ...prev, [p]: r.hint || '' }));
     } catch (e: any) {
-      const msg = String(e?.message || e);
-      setResumeHint(
-        msg.includes('409')
-          ? '任务正在使用浏览器，请先暂停/停止任务后再点刷新'
-          : `刷新失败：${msg}`,
-      );
+      setResumeHintByP((prev) => ({ ...prev, [p]: `同步失败：${e?.message || e}` }));
     } finally {
-      setResumeRefreshing(false);
+      setResumeLoadingP((prev) => ({ ...prev, [p]: false }));
+    }
+  };
+
+  const handleQuickLogin = async (p: PlatformKey) => {
+    setLoginStartingP((prev) => ({ ...prev, [p]: true }));
+    try {
+      await platformApi.login(p);
+      const s = await platformApi.status(p);
+      setLoginStatusByP((prev) => ({ ...prev, [p]: s }));
+    } catch (e: any) {
+      setError(`打开 ${PLATFORM_META[p].label} 登录窗口失败：${e?.message || e}`);
+    } finally {
+      setLoginStartingP((prev) => ({ ...prev, [p]: false }));
     }
   };
 
   const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    e.target.value = ''; // 允许连续选择同一文件
+    e.target.value = '';
     if (!file) return;
     setImageUploading(true);
     setImageError(null);
     try {
       const { filename } = await api.uploadGreetImage(file);
-      setGreetImage(filename);
+      updatePF('boss', { greetImage: filename });
     } catch (err: any) {
       let msg = err?.message || '上传失败';
       try { msg = JSON.parse(msg).detail || msg; } catch { /* keep */ }
@@ -320,579 +387,574 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
     }
   };
 
-  if (!open) return null;
-
-  const meta = platformMeta(platform);
-  const cityOptions = platform === 'zhilian' ? ZHILIAN_CITY_OPTIONS : CITY_OPTIONS;
-
-  const handlePlatformChange = (p: PlatformKey) => {
-    if (p === platform) return;
-    // 两个平台的城市/筛选各存各的：切换只换展示，绝不覆盖对方的值
-    setPlatform(p);
-  };
-
-  const updateSub = (idx: number, patch: Partial<SubFormState>) => {
-    setSubs((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
-  };
-  const addSub = () => setSubs((prev) => [...prev, newSub()]);
-  const removeSub = (idx: number) => setSubs((prev) => prev.filter((_, i) => i !== idx));
+  const canSave =
+    !!name.trim() &&
+    selected.length > 0 &&
+    selected.every((p) => forms[p].subs.length > 0 && forms[p].subs.every((s) => s.keyword.trim()));
 
   const buildPayload = (): TaskCreatePayload => {
-    const sub_tasks: SubTask[] = subs.map((s) => ({
-      filter: {
-        keyword: s.keyword.trim(),
-        // 只提交当前平台自己的城市：BOSS 提交 9 位码，智联提交中文名（空=全国）
-        city: (platform === 'zhilian' ? s.cityZhilian : s.cityBoss).trim() || undefined,
-        // 另一平台的取值也带上，切换平台再保存不会丢
-        city_boss: s.cityBoss.trim() || undefined,
-        city_zhilian: s.cityZhilian.trim() || undefined,
-        salary: s.salary || undefined,
-        experience: s.experience || undefined,
-        degree: s.degree || undefined,
-        scale: s.scale || undefined,
-        exclude_keywords: s.exclude.split(/[,，\n]/).map((x) => x.trim()).filter(Boolean),
-      },
-      limit: Math.max(1, Math.min(200, s.limit)),
-    }));
-    const resumeText = aiResume.trim() || buildPersonalInfoText();
-    return {
-      platform,
-      name: name.trim(),
-      sub_tasks,
-      greetings: meta.supportsGreeting
-        ? greetings.split('\n').map((s) => s.trim()).filter(Boolean)
-        : [],
-      interval_seconds: Math.max(5, Math.min(600, interval)),
-      daily_limit: Math.max(1, Math.min(2000, dailyTotal)),
-      click_delay_seconds: Math.max(0, Math.min(30, clickDelay)),
-      ai_config: meta.supportsGreeting
+    const bossForm = forms.boss;
+    const targets: PlatformTarget[] = selectedOrdered.map((p) => {
+      const pf = forms[p];
+      const meta = PLATFORM_META[p];
+      const sub_tasks: SubTask[] = pf.subs.map((s) => ({
+        filter: {
+          keyword: s.keyword.trim(),
+          city: s.city.trim() || undefined,
+          salary: meta.bossOnlyFilters ? (s.salary || undefined) : undefined,
+          experience: meta.bossOnlyFilters ? (s.experience || undefined) : undefined,
+          degree: meta.bossOnlyFilters ? (s.degree || undefined) : undefined,
+          scale: meta.bossOnlyFilters ? (s.scale || undefined) : undefined,
+          exclude_keywords: s.exclude.split(/[,，\n]/).map((x) => x.trim()).filter(Boolean),
+          filter_dead_hr: meta.bossOnlyFilters ? s.filterDeadHr : false,
+          min_salary_k: s.minSalary.trim() ? Math.max(0, Math.min(500, Number(s.minSalary))) : null,
+        },
+        limit: Math.max(1, Math.min(200, Number(s.limit) || 1)),
+      }));
+      const aiCfg: AIConfig | null = p === 'boss'
         ? {
-            enabled: aiEnabled,
-            match_enabled: aiMatchEnabled,
-            provider: aiProvider,
+            enabled: bossForm.aiEnabled,
+            match_enabled: bossForm.aiMatchEnabled,
+            provider: bossForm.aiProvider,
             api_key: '',
             base_url: '',
-            model: aiModel.trim(),
-            resume: resumeText,
-            expect_jd: aiExpectJd.trim(),
+            model: bossForm.aiModel.trim(),
+            resume: bossForm.aiResume.trim() || buildPersonalInfoText(),
+            expect_jd: bossForm.aiExpectJd.trim(),
           }
-        : null,
-      greet_image: meta.supportsGreeting ? (greetImage || null) : null,
-      resume_name: platform === 'zhilian' ? (resumeName.trim() || null) : null,
+        : null;
+      return {
+        platform: p,
+        enabled: true,
+        daily_limit: Math.max(1, Math.min(2000, Number(pf.dailyLimit) || meta.defaultDailyLimit)),
+        sub_tasks,
+        resume_name: meta.supportsResumeSelect ? (pf.resumeName.trim() || null) : null,
+        greet_image: meta.supportsImageResume ? (pf.greetImage || null) : null,
+        greetings: meta.supportsGreeting ? pf.greetings.split('\n').map((x) => x.trim()).filter(Boolean) : [],
+        ai_config: aiCfg,
+        interval_seconds: Math.max(5, Math.min(600, interval)),
+      };
+    });
+    const first = targets[0];
+    return {
+      platform: first.platform,
+      name: name.trim(),
+      sub_tasks: first.sub_tasks,
+      greetings: first.greetings || [],
+      interval_seconds: Math.max(5, Math.min(600, interval)),
+      daily_limit: Math.min(2000, targets.reduce((acc, t) => acc + t.daily_limit, 0)),
+      click_delay_seconds: Math.max(0, Math.min(30, clickDelay)),
+      ai_config: first.ai_config || null,
+      greet_image: first.greet_image || null,
+      resume_name: first.resume_name || null,
+      platforms: targets,
+      exec_mode: execMode,
     };
   };
-
-  const canSave =
-    name.trim() && subs.length > 0 && subs.every((s) => s.keyword.trim());
 
   const handleSave = async () => {
     if (!canSave) return;
     setSubmitting(true);
     setError(null);
     try {
-      const info = editing
-        ? await api.update(editing.id, buildPayload())
-        : await api.create(buildPayload());
+      const info = editing ? await api.update(editing.id, buildPayload()) : await api.create(buildPayload());
       await onCreated(info.id);
       onClose();
     } catch (e: any) {
-      setError(`${editing ? '保存' : '创建'}失败：${e.message}`);
+      let msg = e?.message || '';
+      try { const parsed = JSON.parse(msg.replace(/^\d+\s/, '')); msg = parsed.detail || msg; } catch { /* ignore */ }
+      setError(`${editing ? '保存' : '创建'}失败：${msg}`);
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-      <div className="w-[720px] max-h-[90vh] overflow-y-auto bg-slate-900 border border-slate-700 rounded-xl shadow-2xl">
-        <div className="flex items-center justify-between px-5 py-3 border-b border-slate-700 sticky top-0 bg-slate-900 z-10">
-          <h2 className="font-semibold text-slate-100 flex items-center gap-2">
-            {editing ? <Pencil size={16} /> : <Plus size={16} />}
-            {editing ? `编辑任务：${editing.name}` : '新建账号任务'}
-          </h2>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-200">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
+      <div className="w-[880px] max-w-full max-h-[92vh] flex flex-col bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl overflow-hidden">
+        {/* 头部 */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-sky-500 text-white flex items-center justify-center shadow-sm">
+              <Layers size={19} />
+            </div>
+            <div>
+              <h2 className="font-semibold text-slate-100 text-base">
+                {editing ? `编辑投递计划：${editing.name}` : '新建多平台投递计划'}
+              </h2>
+              <p className="text-xs text-slate-500">可一次勾选多个平台同时投递简历，每个平台可指定不同简历与搜索条件</p>
+            </div>
+          </div>
+          <button onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800">
             <X size={18} />
           </button>
         </div>
 
-        <div className="px-5 py-4 space-y-4">
-          <Field label="招聘平台 *">
-            <div className="flex gap-2">
-              {(Object.keys(PLATFORM_META) as PlatformKey[]).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => handlePlatformChange(k)}
-                  className={clsx(
-                    'flex-1 px-3 py-2 rounded-lg border text-sm transition-colors',
-                    platform === k
-                      ? 'bg-brand-600/20 border-brand-500 text-brand-200'
-                      : 'bg-slate-800/60 border-slate-700 text-slate-300 hover:bg-slate-700/60',
-                  )}
-                >
-                  {PLATFORM_META[k].label}
-                </button>
-              ))}
-            </div>
-            {editing && (
-              <span className="text-[11px] text-amber-400/80 mt-1 block">
-                切换平台后需重新登录该账号
-              </span>
-            )}
-          </Field>
-
-          <Field label="任务/账号别名 *">
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="如：账号A"
-              className="input"
-            />
-          </Field>
-
-          {/* 子任务列表 */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-sm text-slate-300 font-medium">
-                搜索子任务（按顺序执行，每个独立次数）
-              </span>
-              <button
-                type="button"
-                onClick={addSub}
-                className="text-xs px-2 py-1 rounded bg-brand-600 hover:bg-brand-500 flex items-center gap-1"
-              >
-                <Plus size={12} /> 添加子任务
-              </button>
-            </div>
-
-            {subs.map((s, idx) => (
-              <div
-                key={idx}
-                className="border border-slate-700 rounded-lg p-3 bg-slate-800/40 space-y-3 relative"
-              >
-                <div className="flex items-center justify-between">
-                  <span className="text-xs px-2 py-0.5 rounded bg-brand-600/30 border border-brand-500/40 text-brand-200">
-                    子任务 {idx + 1}
-                  </span>
-                  {subs.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => removeSub(idx)}
-                      className="text-slate-400 hover:text-red-400"
-                      title="删除"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  )}
-                </div>
-
-                <Field label="搜索关键词 *">
-                  <input
-                    value={s.keyword}
-                    onChange={(e) => updateSub(idx, { keyword: e.target.value })}
-                    placeholder="如：web 前端 / Java 后端"
-                    className="input"
-                  />
-                </Field>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <Field label={platform === 'zhilian' ? '城市（智联）' : '城市（BOSS）'}>
-                    <Select
-                      value={platform === 'zhilian' ? s.cityZhilian : s.cityBoss}
-                      onChange={(v) => updateSub(idx, platform === 'zhilian' ? { cityZhilian: v } : { cityBoss: v })}
-                      options={cityOptions}
-                    />
-                  </Field>
-                  {meta.bossOnlyFilters && (
-                    <>
-                      <Field label="薪资">
-                        <Select
-                          value={s.salary}
-                          onChange={(v) => updateSub(idx, { salary: v })}
-                          options={SALARY_OPTIONS}
-                        />
-                      </Field>
-                      <Field label="经验">
-                        <Select
-                          value={s.experience}
-                          onChange={(v) => updateSub(idx, { experience: v })}
-                          options={EXP_OPTIONS}
-                        />
-                      </Field>
-                      <Field label="学历">
-                        <Select
-                          value={s.degree}
-                          onChange={(v) => updateSub(idx, { degree: v })}
-                          options={DEGREE_OPTIONS}
-                        />
-                      </Field>
-                      <Field label="公司规模">
-                        <Select
-                          value={s.scale}
-                          onChange={(v) => updateSub(idx, { scale: v })}
-                          options={SCALE_OPTIONS}
-                        />
-                      </Field>
-                    </>
-                  )}
-                  <Field label="本子任务次数（1-200）">
-                    <input
-                      type="number"
-                      min={1}
-                      max={200}
-                      value={s.limit}
-                      onChange={(e) => updateSub(idx, { limit: Number(e.target.value) })}
-                      className="input"
-                    />
-                  </Field>
-                </div>
-
-                <Field label="黑名单关键词（命中跳过，可与其他子任务不同）">
-                  <textarea
-                    value={s.exclude}
-                    onChange={(e) => updateSub(idx, { exclude: e.target.value })}
-                    rows={2}
-                    className="input"
-                    placeholder="外包, 外派, 实习"
-                  />
-                </Field>
-              </div>
-            ))}
-          </div>
-
-          {platform === 'zhilian' && (
-            <div className="border border-slate-700 rounded-lg p-3 bg-slate-800/40 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm text-slate-300 font-medium flex items-center gap-1.5">
-                  <FileText size={14} /> 投递简历（智联）
-                </span>
-                <button
-                  type="button"
-                  onClick={handleRefreshResumes}
-                  disabled={resumeRefreshing || !editing}
-                  className="text-xs px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-50 flex items-center gap-1"
-                  title={editing ? '从智联账号抓取简历列表' : '创建并登录后自动同步'}
-                >
-                  <RefreshCw size={12} className={clsx(resumeRefreshing && 'animate-spin')} />
-                  {resumeRefreshing ? '抓取中…' : '刷新简历列表'}
-                </button>
-              </div>
-
+        <div className="flex-1 overflow-y-auto scrollbar-thin px-6 py-5 space-y-5">
+          {/* 任务名 + 执行方式 */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <Field label="投递计划名称 *">
               <input
-                value={resumeName}
-                onChange={(e) => setResumeName(e.target.value)}
-                list="zhilian-resume-options"
-                placeholder="留空 = 用账号默认简历；可下拉选或手动输入名称"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="如：Python 后端多平台海投"
                 className="input"
-              />
-              <datalist id="zhilian-resume-options">
-                {resumeItems.map((it) => (
-                  <option key={`${it.type}-${it.name}`} value={it.name}>
-                    {it.type === 'file' ? '附件简历' : '在线简历'}
-                  </option>
-                ))}
-              </datalist>
-
-              {resumeItems.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {resumeItems.map((it) => (
-                    <button
-                      key={`${it.type}-${it.name}`}
-                      type="button"
-                      onClick={() => setResumeName(it.name)}
-                      className={clsx(
-                        'text-[11px] px-2 py-0.5 rounded border transition-colors',
-                        resumeName === it.name
-                          ? 'bg-brand-600/25 border-brand-500 text-brand-200'
-                          : 'bg-slate-800/60 border-slate-700 text-slate-300 hover:bg-slate-700/60',
-                      )}
-                    >
-                      {it.type === 'file' ? '附件' : '在线'} · {it.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <div className="text-[11px] text-slate-500">
-                {editing
-                  ? (resumeFetchedAt ? `最近同步：${resumeFetchedAt}` : '尚未同步：点右上角刷新（登录状态下才能抓取）')
-                  : '创建任务并登录后会自动同步简历列表；保存后可在「编辑任务」里选择'}
-              </div>
-              {resumeHint && <div className="text-[11px] text-amber-400/90">{resumeHint}</div>}
-              <div className="text-[11px] text-slate-500">
-                投递时按名称匹配工作流弹窗里的简历；匹配不到就跳过该岗位并在日志提示，不会用默认简历顶替。
-              </div>
-            </div>
-          )}
-
-          {meta.supportsGreeting && (
-            <Field label="自定义招呼语（每行一条，所有子任务共享；留空使用 BOSS 默认）">
-              <textarea
-                value={greetings}
-                onChange={(e) => setGreetings(e.target.value)}
-                rows={3}
-                className="input"
-                placeholder="您好，我对贵司这个岗位很感兴趣，希望能进一步沟通。"
               />
             </Field>
+            <Field label="多平台执行方式（影响同时打开的浏览器数量）">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setExecMode('parallel')}
+                  className={clsx(
+                    'px-3 py-2 rounded-xl border text-xs font-medium transition-all flex items-center justify-center gap-1.5',
+                    execMode === 'parallel'
+                      ? 'bg-indigo-500/15 border-indigo-500/50 text-indigo-600 dark:text-indigo-300'
+                      : 'bg-slate-800/50 border-slate-700 text-slate-500 hover:text-slate-300',
+                  )}
+                >
+                  <Layers size={13} /> 同时并行投递
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExecMode('serial')}
+                  className={clsx(
+                    'px-3 py-2 rounded-xl border text-xs font-medium transition-all flex items-center justify-center gap-1.5',
+                    execMode === 'serial'
+                      ? 'bg-teal-500/15 border-teal-500/50 text-teal-600 dark:text-teal-300'
+                      : 'bg-slate-800/50 border-slate-700 text-slate-500 hover:text-slate-300',
+                  )}
+                >
+                  <ArrowUpDown size={13} /> 按勾选顺序轮投
+                </button>
+              </div>
+            </Field>
+          </div>
+
+          {/* 平台勾选卡片 */}
+          <Field label={`选择要投递的平台（已选 ${selected.length} 个）*`}>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-2">
+              {PLATFORM_ORDER.map((p) => {
+                const meta = PLATFORM_META[p];
+                const isSel = selected.includes(p);
+          const ls = loginStatusByP[p];
+                const logged = !!ls?.has_login;
+                const loggingNow = !!ls?.login_running;
+                const loginQueued = loggingNow && ls?.login_state?.status === 'queued';
+                return (
+                  <div
+                    key={p}
+                    onClick={() => togglePlatform(p)}
+                    className={clsx(
+                      'rounded-2xl border p-3.5 cursor-pointer transition-all select-none',
+                      isSel
+                        ? `${meta.accentBorder} bg-slate-800/70 ring-1 ring-indigo-500/20 shadow-sm`
+                        : 'border-slate-800 bg-slate-800/25 hover:border-slate-600',
+                    )}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className={clsx('w-9 h-9 rounded-xl bg-gradient-to-br text-white flex items-center justify-center font-bold text-xs shadow-sm', meta.gradient)}>
+                        {meta.shortLabel}
+                      </div>
+                      <span className={clsx(
+                        'w-5 h-5 rounded-full border flex items-center justify-center transition-colors',
+                        isSel ? 'bg-indigo-500 border-indigo-500 text-white' : 'border-slate-600 bg-transparent',
+                      )}>
+                        {isSel && <Check size={12} strokeWidth={3} />}
+                      </span>
+                    </div>
+                    <div className="mt-2.5 text-sm font-semibold text-slate-100">{meta.label}</div>
+                    <div className="mt-0.5 text-[11px] text-slate-500">{meta.action}{meta.supportsResumeSelect ? '简历' : ''}</div>
+                    <div
+                      className="mt-2.5 pt-2 border-t border-slate-800 flex items-center justify-between gap-1"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <span className="flex items-center gap-1 text-[10px]">
+                        <span className={clsx(
+                          'w-1.5 h-1.5 rounded-full',
+                          logged ? 'bg-emerald-500' : loggingNow ? 'bg-sky-500 animate-pulse' : 'bg-amber-400',
+                        )} />
+                        <span className={clsx(logged ? 'text-emerald-600 dark:text-emerald-300' : 'text-slate-500')}>
+                          {logged ? '已登录' : loginQueued ? '排队中' : loggingNow ? '登录中' : '未登录'}
+                        </span>
+                      </span>
+                      {!logged && (
+                        <button
+                          type="button"
+                          disabled={loggingNow || loginStartingP[p]}
+                          onClick={() => handleQuickLogin(p)}
+                          className="text-[10px] px-1.5 py-0.5 rounded-md bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/25 flex items-center gap-0.5 disabled:opacity-50"
+                          title="打开登录浏览器扫码，登录一次本平台所有计划通用"
+                        >
+                          <LogIn size={9} /> 登录
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </Field>
+
+          {selected.length === 0 && (
+            <div className="rounded-xl bg-amber-500/10 border border-amber-500/30 px-3.5 py-2.5 text-xs text-amber-600 dark:text-amber-300">
+              请至少勾选一个平台。登录态按平台共享，未登录的平台在投递启动时也会打开浏览器引导扫码。
+            </div>
           )}
 
-          {/* AI 智能招呼语（仅 BOSS；智联为纯投递，无招呼语/发图） */}
-          {meta.supportsGreeting && (
-          <div className="border border-slate-700 rounded-lg p-3 bg-slate-800/40 space-y-3">
-            <div className="space-y-2.5">
-              <span className="block text-sm text-slate-300 font-medium">AI 智能招呼语</span>
-
-              {/* 开关一：AI 匹配筛选（独立于生成招呼语） */}
-              <label className="flex items-start gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={aiMatchEnabled}
-                  onChange={(e) => setAiMatchEnabled(e.target.checked)}
-                  className="w-4 h-4 mt-0.5 accent-emerald-500"
-                />
-                <span className="flex flex-col">
-                  <span className="text-xs text-slate-300">AI 匹配筛选（判断 JD 是否匹配，跳过不匹配岗位）</span>
-                  <span className="text-[11px] text-slate-500">勾选后只对匹配的岗位发起沟通；不匹配则跳过。即使不启用下面的“AI 生成招呼语”，匹配后也会发默认招呼语并自动发图。</span>
-                </span>
-              </label>
-
-              {/* 开关二：AI 生成招呼语（独立于匹配筛选） */}
-              <label className="flex items-start gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={aiEnabled}
-                  onChange={(e) => setAiEnabled(e.target.checked)}
-                  className="w-4 h-4 mt-0.5 accent-sky-500"
-                />
-                <span className="flex flex-col">
-                  <span className="text-xs text-slate-300">AI 生成招呼语（根据 JD 自动生成个性化文案）</span>
-                  <span className="text-[11px] text-slate-500">不勾选则使用默认招呼语（不影响自动发图）。</span>
-                </span>
-              </label>
-            </div>
-
-            {(aiEnabled || aiMatchEnabled) && (
-              <>
-                {/* 模型选择下拉框 */}
-                <div className="space-y-2">
-                  <label className="block text-xs text-slate-400">AI 模型</label>
-                  <div className="relative">
-                    <button
-                      type="button"
-                      onClick={() => setModelDropdownOpen(v => !v)}
-                      className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-800/60 border border-slate-700 text-sm text-slate-200 hover:bg-slate-700/60 transition-colors"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Cpu size={14} className="shrink-0 text-slate-400" />
-                        <span className="truncate">
-                          {modelOptions.find(o => o.providerKey === aiProvider && o.modelId === aiModel)?.label || aiModel || '选择模型'}
-                        </span>
-                      </div>
-                      <ChevronDown size={14} className={clsx('shrink-0 text-slate-400 transition-transform', modelDropdownOpen && 'rotate-180')} />
+          {/* 各选中平台专属配置卡 */}
+          {selectedOrdered.map((p, orderIdx) => {
+            const meta = PLATFORM_META[p];
+            const pf = forms[p];
+            const isOpen = expanded[p];
+            const resumes = resumesByP[p] || [];
+            return (
+              <div key={p} className="rounded-2xl border border-slate-700/80 bg-slate-800/20 overflow-hidden">
+                {/* 卡头 */}
+                <div
+                  className="flex items-center justify-between px-4 py-3 bg-slate-800/40 cursor-pointer"
+                  onClick={() => setExpanded((prev) => ({ ...prev, [p]: !prev[p] }))}
+                >
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <div className={clsx('w-7 h-7 rounded-lg bg-gradient-to-br text-white flex items-center justify-center font-bold text-[10px]', meta.gradient)}>
+                      {meta.shortLabel}
+                    </div>
+                    <span className="font-semibold text-slate-100 text-sm">{meta.label} 配置</span>
+                    <span className={clsx('px-2 py-0.5 rounded-full text-[10px] font-medium', platformBadgeClass(p))}>
+                      {meta.action}{meta.supportsResumeSelect ? '简历' : ''}
+                    </span>
+                    {execMode === 'serial' && (
+                      <span className="text-[11px] text-slate-500">第 {orderIdx + 1} 顺位</span>
+                    )}
+                    <span className="text-[11px] text-slate-400">
+                      今日上限 {pf.dailyLimit} · 共 {pf.subs.length} 条搜索条件
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                      <span className="text-xs text-slate-400">今日上限</span>
+                      <input
+                        type="number" min={1} max={2000} value={pf.dailyLimit}
+                        onChange={(e) => updatePF(p, { dailyLimit: Number(e.target.value) })}
+                        className="input !w-20 !py-1 !px-2 text-center"
+                      />
+                    </div>
+                    <button type="button" className="p-1 text-slate-400 hover:text-slate-200">
+                      {isOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                     </button>
-                    {modelDropdownOpen && (
-                      <>
-                        <div className="fixed inset-0 z-40" onClick={() => setModelDropdownOpen(false)} />
-                        <div className="absolute left-0 right-0 top-full mt-1 max-h-64 overflow-y-auto scrollbar-thin bg-slate-800 border border-slate-700 rounded-lg shadow-xl z-50">
-                          {modelOptions.length > 0 ? (
-                            <div className="p-1">
-                              {Object.entries(
-                                modelOptions.reduce((acc, opt) => {
-                                  const providerName = opt.label.split(' · ')[0];
-                                  if (!acc[providerName]) acc[providerName] = [];
-                                  acc[providerName].push(opt);
-                                  return acc;
-                                }, {} as Record<string, ModelOption[]>)
-                              ).map(([providerName, opts]) => (
-                                <div key={providerName}>
-                                  <div className={`px-2 py-1 text-[10px] font-medium uppercase tracking-wider ${providerName === '官方' ? 'text-emerald-400/80' : 'text-slate-500'}`}>
-                                    {providerName === '官方' ? '🛡 官方模型（云端代理）' : providerName}
-                                  </div>
-                                  {opts.map(opt => {
-                                    const isActive = aiProvider === opt.providerKey && aiModel === opt.modelId;
-                                    return (
+                  </div>
+                </div>
+
+                {isOpen && (
+                  <div className="px-4 py-4 space-y-4 border-t border-slate-800">
+                    {/* 简历选择（智联 / 51job / 猎聘） */}
+                    {meta.supportsResumeSelect && (
+                      <div className="rounded-xl border border-slate-700/70 bg-slate-800/30 p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="text-xs font-medium text-slate-200 flex items-center gap-1.5">
+                            <FileText size={14} className="text-indigo-500" />
+                            投递哪份简历（{meta.label} 账号内简历）
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRefreshResumes(p)}
+                            disabled={!!resumeLoadingP[p]}
+                            className="text-[11px] px-2.5 py-1 rounded-lg bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-500/25 flex items-center gap-1 disabled:opacity-50"
+                            title="从该平台账号同步在线简历与附件简历名称（需已登录）"
+                          >
+                            <RefreshCw size={11} className={clsx(resumeLoadingP[p] && 'animate-spin')} />
+                            {resumeLoadingP[p] ? '同步中…' : '同步简历列表'}
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5 items-center">
+                          <button
+                            type="button"
+                            onClick={() => updatePF(p, { resumeName: '' })}
+                            className={clsx(
+                              'text-[11px] px-2.5 py-1 rounded-lg border transition-colors',
+                              !pf.resumeName
+                                ? 'bg-indigo-500/20 border-indigo-500 text-indigo-600 dark:text-indigo-300 font-medium'
+                                : 'bg-slate-800/50 border-slate-700 text-slate-400 hover:text-slate-200',
+                            )}
+                          >
+                            账号默认简历（推荐）
+                          </button>
+                          {resumes.map((it) => (
+                            <button
+                              key={`${it.type}-${it.name}`}
+                              type="button"
+                              onClick={() => updatePF(p, { resumeName: it.name })}
+                              title={`${it.type === 'file' ? '附件简历' : '在线简历'}：${it.name}`}
+                              className={clsx(
+                                'text-[11px] px-2.5 py-1 rounded-lg border transition-colors max-w-[240px] truncate',
+                                pf.resumeName === it.name
+                                  ? 'bg-indigo-500/20 border-indigo-500 text-indigo-600 dark:text-indigo-300 font-medium'
+                                  : 'bg-slate-800/50 border-slate-700 text-slate-300 hover:bg-slate-700/50',
+                              )}
+                            >
+                              {it.type === 'file' ? '附件' : '在线'} · {it.name}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          value={pf.resumeName}
+                          onChange={(e) => updatePF(p, { resumeName: e.target.value })}
+                          list={`resume-dl-${p}`}
+                          placeholder="留空 = 用平台默认简历；也可从上面点选或手动输入简历名称"
+                          className="input !text-xs"
+                        />
+                        <datalist id={`resume-dl-${p}`}>
+                          {resumes.map((it) => <option key={`${it.type}-${it.name}`} value={it.name} />)}
+                        </datalist>
+                        <div className="text-[11px] text-slate-500">
+                          {resumeFetchedAtByP[p] ? `最近同步：${resumeFetchedAtByP[p]} · ` : ''}
+                          {resumeHintByP[p] || '匹配不到指定简历时会跳过岗位并记日志，绝不拿默认简历顶替。'}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* 搜索子任务 */}
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-slate-400">搜索条件（按顺序执行，各自独立今日目标）</span>
+                        <button
+                          type="button"
+                          onClick={() => updatePF(p, { subs: [...pf.subs, newSub(pf.dailyLimit)] })}
+                          className="pill-btn pill-soft !py-1 !px-2.5 !text-[11px]"
+                        >
+                          <Plus size={11} /> 添加条件
+                        </button>
+                      </div>
+                      {pf.subs.map((s, idx) => (
+                        <div key={idx} className="rounded-xl border border-slate-800 bg-slate-800/30 p-3.5 space-y-3">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-300 font-medium">
+                              条件 {idx + 1}
+                            </span>
+                            {pf.subs.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => updatePF(p, { subs: pf.subs.filter((_, i) => i !== idx) })}
+                                className="text-slate-400 hover:text-red-400"
+                                title="删除条件"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+                            <Field label="搜索关键词 *">
+                              <input
+                                value={s.keyword}
+                                onChange={(e) => updateSub(p, idx, { keyword: e.target.value })}
+                                placeholder="如：Python 后端 / Java"
+                                className="input"
+                              />
+                            </Field>
+                            <Field label="工作城市（四平台通用）">
+                              <Select value={s.city} onChange={(v) => updateSub(p, idx, { city: v })} options={COMMON_CITY_OPTIONS} />
+                            </Field>
+                            {meta.bossOnlyFilters && (
+                              <Field label="薪资区间">
+                                <Select value={s.salary} onChange={(v) => updateSub(p, idx, { salary: v })} options={SALARY_OPTIONS} />
+                              </Field>
+                            )}
+                            {meta.bossOnlyFilters && (
+                              <>
+                                <Field label="经验要求">
+                                  <Select value={s.experience} onChange={(v) => updateSub(p, idx, { experience: v })} options={EXP_OPTIONS} />
+                                </Field>
+                                <Field label="学历要求">
+                                  <Select value={s.degree} onChange={(v) => updateSub(p, idx, { degree: v })} options={DEGREE_OPTIONS} />
+                                </Field>
+                                <Field label="公司规模">
+                                  <Select value={s.scale} onChange={(v) => updateSub(p, idx, { scale: v })} options={SCALE_OPTIONS} />
+                                </Field>
+                              </>
+                            )}
+                            <Field label="最低月薪下限（K）">
+                              <input
+                                type="number" min={0} max={500} value={s.minSalary}
+                                onChange={(e) => updateSub(p, idx, { minSalary: e.target.value })}
+                                placeholder="不限，如 15"
+                                className="input"
+                              />
+                            </Field>
+                            <Field label="本条件今日次数">
+                              <input
+                                type="number" min={1} max={200} value={s.limit}
+                                onChange={(e) => updateSub(p, idx, { limit: Number(e.target.value) })}
+                                className="input"
+                              />
+                            </Field>
+                          </div>
+                          <Field label="黑名单关键词（命中跳过，逗号分隔）">
+                            <input
+                              value={s.exclude}
+                              onChange={(e) => updateSub(p, idx, { exclude: e.target.value })}
+                              className="input"
+                              placeholder="外包, 外派, 实习, 催收"
+                            />
+                          </Field>
+                          {meta.bossOnlyFilters && (
+                            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                              <input
+                                type="checkbox" checked={s.filterDeadHr}
+                                onChange={(e) => updateSub(p, idx, { filterDeadHr: e.target.checked })}
+                                className="accent-indigo-500"
+                              />
+                              跳过不活跃 HR（半年内/年前活跃等）
+                            </label>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* BOSS 专属：招呼语、AI、图片简历 */}
+                    {meta.supportsGreeting && (
+                      <div className="rounded-xl border border-sky-500/20 bg-sky-500/5 p-3.5 space-y-3">
+                        <div className="text-xs font-semibold text-sky-600 dark:text-sky-300">BOSS 专属：招呼语 / AI / 图片简历</div>
+                        <Field label="自定义招呼语（每行一条，留空用默认）">
+                          <textarea
+                            value={pf.greetings}
+                            onChange={(e) => updatePF(p, { greetings: e.target.value })}
+                            rows={2} className="input"
+                            placeholder="您好，我对贵司这个岗位很感兴趣，希望能进一步沟通。"
+                          />
+                        </Field>
+                        <div className="space-y-2">
+                          <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                            <input type="checkbox" checked={pf.aiMatchEnabled} onChange={(e) => updatePF(p, { aiMatchEnabled: e.target.checked })} className="accent-emerald-500" />
+                            AI 匹配筛选（判断 JD 是否匹配，跳过不匹配岗位，消耗 Token）
+                          </label>
+                          <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                            <input type="checkbox" checked={pf.aiEnabled} onChange={(e) => updatePF(p, { aiEnabled: e.target.checked })} className="accent-sky-500" />
+                            AI 生成招呼语（根据 JD 自动生成个性化文案，消耗 Token）
+                          </label>
+                        </div>
+                        {(pf.aiEnabled || pf.aiMatchEnabled) && (
+                          <div className="space-y-3 pt-2 border-t border-slate-700/40">
+                            <div className="relative" ref={modelDropdownRef}>
+                              <button
+                                type="button"
+                                onClick={() => setModelDropdownOpen((v) => !v)}
+                                className="w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-slate-200 hover:bg-slate-800"
+                              >
+                                <span className="flex items-center gap-1.5 truncate">
+                                  <Cpu size={13} className="text-slate-400 shrink-0" />
+                                  <span className="truncate">
+                                    {modelOptions.find((o) => o.providerKey === pf.aiProvider && o.modelId === pf.aiModel)?.label || pf.aiModel || '选择 AI 模型'}
+                                  </span>
+                                </span>
+                                <ChevronDown size={13} className={clsx('text-slate-400 transition-transform', modelDropdownOpen && 'rotate-180')} />
+                              </button>
+                              {modelDropdownOpen && (
+                                <div className="absolute left-0 right-0 top-full mt-1 max-h-56 overflow-y-auto scrollbar-thin bg-slate-900 border border-slate-700 rounded-xl shadow-xl z-50 p-1">
+                                    {modelOptions.length > 0 ? modelOptions.map((opt) => (
                                       <button
                                         key={`${opt.providerKey}-${opt.modelId}`}
                                         type="button"
-                                        onClick={() => handleModelSelect(opt)}
-                                        className={clsx(
-                                          'w-full text-left px-2 py-1.5 rounded text-xs flex items-center gap-1.5 transition-colors',
-                                          opt.providerKey.startsWith('cloud:') && isActive ? 'bg-emerald-500/15 text-emerald-400' :
-                                          isActive ? 'bg-sky-500/20 text-sky-400' : 'text-slate-300 hover:bg-slate-700/50',
-                                        )}
+                                        onClick={() => {
+                                          updatePF('boss', { aiProvider: opt.providerKey, aiModel: opt.modelId });
+                                          setModelDropdownOpen(false);
+                                        }}
+                                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs text-slate-300 hover:bg-indigo-500/15 flex items-center justify-between"
                                       >
-                                        {isActive && <Check size={11} className="shrink-0" />}
-                                        <span className={clsx('truncate', !isActive && 'ml-3.5')}>
-                                          {opt.label.split(' · ').slice(1).join(' · ') || opt.label}
-                                        </span>
+                                        <span>{opt.label}</span>
+                                        {pf.aiProvider === opt.providerKey && pf.aiModel === opt.modelId && <Check size={12} />}
                                       </button>
-                                    );
-                                  })}
+                                    )) : <div className="p-3 text-xs text-slate-500 text-center">暂无可用模型，请先配置</div>}
+                                    <div className="p-1 border-t border-slate-800 mt-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => { setModelDropdownOpen(false); window.dispatchEvent(new CustomEvent('navigate-model-management')); }}
+                                        className="w-full flex items-center gap-1 px-2 py-1.5 text-xs text-slate-400 hover:text-slate-200"
+                                      >
+                                        <Settings size={11} /> 前往模型管理
+                                      </button>
+                                    </div>
+                                  </div>
+
+                              )}
+                            </div>
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between">
+                                <span className="text-xs text-slate-400">个人简介/技能摘要</span>
+                                <button type="button" onClick={() => setPersonalInfoOpen(true)} className="text-xs text-indigo-500 flex items-center gap-1">
+                                  <User size={11} /> 填写个人信息
+                                </button>
+                              </div>
+                              <textarea value={pf.aiResume} onChange={(e) => updatePF('boss', { aiResume: e.target.value })} rows={2} className="input" placeholder="如：熟悉 Python/FastAPI/React，有微服务经验" />
+                            </div>
+                            <Field label="期望岗位描述（选填，AI 据此判断匹配度）">
+                              <textarea value={pf.aiExpectJd} onChange={(e) => updatePF('boss', { aiExpectJd: e.target.value })} rows={3} className="input" placeholder="如：AI 应用开发工程师，负责 RAG/Agent 系统，不含纯内容创作岗" />
+                            </Field>
+                          </div>
+                        )}
+                        <div className="pt-2 border-t border-slate-700/40 flex items-center gap-3">
+                          <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={handleImagePick} />
+                          {pf.greetImage ? (
+                            <>
+                              <img src={api.greetImagePreviewUrl(pf.greetImage)} alt="图片简历" className="w-14 h-14 rounded-lg object-cover border border-slate-600" />
+                              <div className="flex flex-col gap-1">
+                                <span className="text-xs text-slate-400 max-w-[260px] truncate">已选图片简历：{pf.greetImage}</span>
+                                <div className="flex gap-2">
+                                  <button type="button" onClick={() => imageInputRef.current?.click()} className="text-xs px-2 py-1 rounded-lg bg-slate-800 text-slate-200 hover:bg-slate-700">更换</button>
+                                  <button type="button" onClick={() => updatePF('boss', { greetImage: null })} className="text-xs px-2 py-1 rounded-lg bg-slate-800 text-red-500 hover:bg-red-500/10">清除</button>
                                 </div>
-                              ))}
-                            </div>
+                              </div>
+                            </>
                           ) : (
-                            <div className="p-3 text-xs text-slate-500 text-center">
-                              暂无可用模型，请先在模型管理中配置
-                            </div>
-                          )}
-                          <div className="p-2 border-t border-slate-700/50">
                             <button
                               type="button"
-                              onClick={() => { setModelDropdownOpen(false); window.dispatchEvent(new CustomEvent('navigate-model-management')); }}
-                              className="w-full flex items-center gap-1.5 px-2 py-1.5 text-xs text-slate-400 hover:text-slate-200 hover:bg-slate-700/50 rounded transition-colors"
+                              onClick={() => imageInputRef.current?.click()}
+                              disabled={imageUploading}
+                              className="flex items-center gap-2 px-3 py-2 rounded-xl border border-dashed border-slate-600 text-xs text-slate-400 hover:border-sky-500 hover:text-sky-500 transition-colors"
                             >
-                              <Settings size={11} />
-                              前往模型管理
+                              <ImageIcon size={14} /> {imageUploading ? '上传中…' : '上传图片简历（招呼后自动发送，选填）'}
                             </button>
-                          </div>
+                          )}
                         </div>
-                      </>
+                        {imageError && <div className="text-xs text-red-400">{imageError}</div>}
+                      </div>
                     )}
                   </div>
-                </div>
-
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs text-slate-400">个人简介/技能摘要</span>
-                    <button
-                      type="button"
-                      onClick={() => setPersonalInfoOpen(true)}
-                      className="flex items-center gap-1 text-xs text-accent-blue hover:text-accent-blue/80 transition-colors"
-                    >
-                      <User size={11} />
-                      填写个人信息
-                    </button>
-                  </div>
-                  <textarea
-                    value={aiResume}
-                    onChange={(e) => setAiResume(e.target.value)}
-                    rows={3}
-                    className="input"
-                    placeholder="如：3年Python后端开发经验，熟悉 Django/Flask 框架，有微服务架构和 MySQL 优化经验，了解 Docker/K8s 部署&#10;&#10;提示：点击上方「填写个人信息」可填写学校背景、项目经历等，系统会自动整合用于生成招呼语"
-                  />
-                  <span className="text-[11px] text-slate-500">留空则使用「个人信息」面板中填写的内容（学校、经历等），两者都填则优先使用此处</span>
-                </div>
-                <Field label="期望岗位描述（选填，AI 优先据此判断 JD 是否匹配；不填则根据搜索关键词判断）">
-                  <textarea
-                    value={aiExpectJd}
-                    onChange={(e) => setAiExpectJd(e.target.value)}
-                    rows={4}
-                    className="input"
-                    placeholder="如：AI 全栈工程师，负责大模型应用开发、Agent/RAG 系统构建、前后端开发。岗位必须使用编程语言做软件/模型工程开发，不包含 AI 内容创作（短剧/漫画/绘画）、AI 运营推广/直播/销售等非工程岗。&#10;&#10;描述你期望的岗位方向，AI 会严格按此判断匹配度"
-                  />
-                </Field>
-                <div className="text-xs text-slate-500">
-                  上述模型与背景信息同时用于"AI 匹配筛选"和"AI 生成招呼语"：只勾选匹配筛选时会用默认招呼语；勾选生成招呼语时才用 AI 文案（AI 失败时回退默认）。期望岗位描述优先用于判断匹配，未填写则按搜索关键词判断。
-                </div>
-              </>
-            )}
-
-            {/* 招呼后自动发送固定图片（独立于 AI 开关，始终可选） */}
-            <div className="space-y-2 pt-3 border-t border-slate-700/50">
-              <span className="block text-xs text-slate-400">发送招呼语后自动追加发送的固定图片（选填，无需启用 AI）</span>
-              <div className="flex items-center gap-3">
-                <input ref={imageInputRef} type="file" accept="image/*" className="hidden" onChange={handleImagePick} />
-                {greetImage ? (
-                  <>
-                    <img
-                      src={api.greetImagePreviewUrl(greetImage)}
-                      alt="招呼图片"
-                      className="w-16 h-16 rounded-lg object-cover border border-slate-600"
-                    />
-                    <div className="flex flex-col gap-1.5">
-                      <span className="text-xs text-slate-400 max-w-[260px] truncate" title={greetImage}>{greetImage}</span>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => imageInputRef.current?.click()}
-                          disabled={imageUploading}
-                          className="text-xs px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-50"
-                        >
-                          更换图片
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setGreetImage(null)}
-                          className="text-xs px-2 py-1 rounded bg-slate-700 hover:bg-red-600/70"
-                        >
-                          清除
-                        </button>
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => imageInputRef.current?.click()}
-                    disabled={imageUploading}
-                    className="w-16 h-16 rounded-lg border border-dashed border-slate-600 hover:border-sky-500 flex flex-col items-center justify-center gap-1 text-slate-500 hover:text-sky-400 transition-colors disabled:opacity-50"
-                  >
-                    <ImageIcon size={18} />
-                    <span className="text-[10px]">{imageUploading ? '上传中…' : '选图片'}</span>
-                  </button>
                 )}
               </div>
-              {imageError && <div className="text-xs text-red-400">{imageError}</div>}
-              <div className="text-xs text-slate-500">
-                发送时机：招呼语（AI 生成或默认招呼语）发出后，自动在同一聊天里追加这张图（全程不弹系统文件选择框）。
-              </div>
+            );
+          })}
+
+          {/* 全局运行参数 */}
+          <div className="rounded-2xl border border-slate-800 p-4 space-y-3">
+            <div className="text-xs font-medium text-slate-300">全局节奏参数</div>
+            <div className="grid grid-cols-2 gap-3 max-w-md">
+              <Field label="两次投递/招呼间隔秒数（5-600）">
+                <input type="number" min={5} max={600} value={interval} onChange={(e) => setIntervalSec(Number(e.target.value))} className="input" />
+              </Field>
+              <Field label="点开详情等待秒数（0-30，BOSS 生效）">
+                <input type="number" min={0} max={30} value={clickDelay} onChange={(e) => setClickDelay(Number(e.target.value))} className="input" />
+              </Field>
+            </div>
+            <div className="text-[11px] text-slate-500 leading-relaxed">
+              {execMode === 'serial'
+                ? '顺序轮投：按勾选顺序先跑第 1 个平台直到完成，再切下一个平台，同一时刻只开一个平台浏览器。'
+                : '同时并行：勾选的平台同时打开各自独立浏览器投递，若不同计划同时抢占同一平台会自动排队。'}
             </div>
           </div>
-          )}
 
-          <div className="grid grid-cols-3 gap-3">
-            <Field label="间隔秒数（5-600）">
-              <input
-                type="number"
-                min={5}
-                max={600}
-                value={interval}
-                onChange={(e) => setInterval(Number(e.target.value))}
-                className="input"
-              />
-            </Field>
-            <Field label="每日总上限兜底">
-              <input
-                type="number"
-                min={1}
-                max={2000}
-                value={dailyTotal}
-                onChange={(e) => setDailyTotal(Number(e.target.value))}
-                className="input"
-              />
-            </Field>
-            <Field label="点开详情后等几秒（0-30）">
-              <input
-                type="number"
-                min={0}
-                max={30}
-                value={clickDelay}
-                onChange={(e) => setClickDelay(Number(e.target.value))}
-                className="input"
-              />
-            </Field>
-          </div>
-
-          <div className="text-xs text-slate-500 px-1">
-            提示：子任务按顺序执行，跑完第一个再跑第二个；每个子任务有独立次数；总上限是所有子任务合计的兜底。
-          </div>
-
-          {error && <div className="text-sm text-red-400 bg-red-500/10 px-3 py-2 rounded">{error}</div>}
+          {error && <div className="text-sm text-red-500 bg-red-500/10 border border-red-500/20 px-3 py-2 rounded-xl">{error}</div>}
         </div>
 
-        <div className="flex justify-end gap-2 px-5 py-3 border-t border-slate-700 bg-slate-900/80 sticky bottom-0">
-          <button onClick={onClose} className="px-3 py-1.5 text-sm rounded bg-slate-700 hover:bg-slate-600">
-            取消
-          </button>
-          <button
-            onClick={handleSave}
-            disabled={submitting || !canSave}
-            className="px-3 py-1.5 text-sm rounded bg-brand-600 hover:bg-brand-500 disabled:bg-slate-600 disabled:cursor-not-allowed flex items-center gap-1"
-          >
-            <Save size={14} /> {submitting ? '保存中...' : editing ? '保存修改' : '保存任务'}
-          </button>
+        <div className="flex items-center justify-between gap-2 px-6 py-4 border-t border-slate-800 shrink-0 bg-slate-900">
+          <span className="text-xs text-slate-500">
+            {selected.length > 0 ? `将投递 ${selectedOrdered.map((p) => PLATFORM_META[p].shortLabel).join(' + ')}` : '尚未选择平台'}
+          </span>
+          <div className="flex items-center gap-2">
+            <button onClick={onClose} className="pill-btn pill-soft">取消</button>
+            <button onClick={handleSave} disabled={submitting || !canSave} className="pill-btn pill-blue disabled:opacity-50 disabled:cursor-not-allowed">
+              <Save size={14} /> {submitting ? '保存中...' : editing ? '保存修改' : '保存投递计划'}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -901,15 +963,15 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
       <style>{`
         .input {
           width: 100%;
-          padding: 6px 10px;
-          background: #0f172a;
-          border: 1px solid #334155;
-          border-radius: 6px;
+          padding: 7px 10px;
+          background: var(--color-input-bg);
+          border: 1px solid rgb(var(--slate-700));
+          border-radius: 10px;
           font-size: 13px;
-          color: #e2e8f0;
+          color: rgb(var(--slate-200));
           outline: none;
         }
-        .input:focus { border-color: #0ea5e9; }
+        .input:focus { border-color: #6366f1; }
       `}</style>
     </div>
   );
@@ -917,29 +979,17 @@ export function NewTaskModal({ open, onClose, onCreated, editing }: Props) {
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <label className="block">
-      <span className="block text-xs text-slate-400 mb-1">{label}</span>
+    <div className="block">
+      <span className="block text-xs text-slate-400 mb-1.5">{label}</span>
       {children}
-    </label>
+    </div>
   );
 }
 
-function Select({
-  value,
-  onChange,
-  options,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  options: { v: string; label: string }[];
-}) {
+function Select({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: { v: string; label: string }[] }) {
   return (
     <select value={value} onChange={(e) => onChange(e.target.value)} className="input">
-      {options.map((o) => (
-        <option key={o.v} value={o.v}>
-          {o.label}
-        </option>
-      ))}
+      {options.map((o) => <option key={o.v} value={o.v}>{o.label}</option>)}
     </select>
   );
 }

@@ -103,6 +103,11 @@ export function TaskDetail({ task, onUpdate }: Props) {
                   {sub.filter.exclude_keywords.length > 0 && (
                     <span className="ml-2">黑名单：{sub.filter.exclude_keywords.join('、')}</span>
                   )}
+                  {(sub.filter.filter_dead_hr || sub.filter.min_salary_k != null) && (
+                    <span className="ml-2 text-amber-300/80">
+                      详情过滤：{[sub.filter.filter_dead_hr && '跳过不活跃HR', sub.filter.min_salary_k != null && `≥${sub.filter.min_salary_k}K`].filter(Boolean).join('、')}
+                    </span>
+                  )}
                 </div>
               );
             })}

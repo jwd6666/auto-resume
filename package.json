@@ -13,9 +13,10 @@
     "dev:mac": "concurrently -k -n PY,VITE,ELECTRON -c blue,green,magenta \"npm:dev:py:mac\" \"npm:dev:web\" \"npm:dev:electron\"",
     "build:web": "cd frontend && npm run build",
     "build:py": "npm run build:py:win",
-    "build:py:win": "cd backend && .venv\\\\Scripts\\\\python.exe -m PyInstaller --noconfirm --clean --onedir --name auto-resume-backend --collect-all patchright --collect-all uvicorn --collect-submodules app --hidden-import app.main run_server.py",
+    "build:py:win": "cd backend && .venv\\\\Scripts\\\\python.exe -m PyInstaller --noconfirm --clean --onedir --name auto-resume-backend --icon ..\\\\build-assets\\\\icon.ico --version-file ..\\\\build-assets\\\\version_info.txt --collect-all patchright --collect-all uvicorn --collect-submodules app --hidden-import app.main run_server.py",
     "build:py:mac": "cd backend && ./.venv/bin/python -m PyInstaller --noconfirm --clean --onedir --name auto-resume-backend --collect-all patchright --collect-all uvicorn --collect-submodules app --hidden-import app.main run_server.py",
     "build:browser": "node scripts/copy-browser.cjs",
+    "build:browsers:zip": "node scripts/pack-browsers.cjs",
     "build:browser:update": "node scripts/fetch-browser.cjs --force",
     "build:cloudurl": "node scripts/write-cloud-url.cjs",
     "build:all": "npm run build:all:win",
@@ -23,6 +24,8 @@
     "build:all:mac": "npm run build:cloudurl && npm run build:web && npm run build:py:mac && npm run build:browser",
     "dist": "npm run dist:win",
     "dist:win": "npm run build:all:win && electron-builder --win nsis --x64",
+    "dist:win:lite": "npm run build:all:win && npm run build:browsers:zip && cross-env BROWSERS_MODE=archive electron-builder --config electron-builder.config.cjs --win nsis --x64",
+    "dist:win:lite:dir": "npm run build:all:win && npm run build:browsers:zip && cross-env BROWSERS_MODE=archive electron-builder --config electron-builder.config.cjs --win dir --x64",
     "dist:dir": "npm run build:all:win && electron-builder --win dir --x64",
     "dist:mac": "npm run build:all:mac && electron-builder --mac --x64 --arm64",
     "dist:mac:dmg": "npm run build:all:mac && electron-builder --mac dmg",
@@ -70,7 +73,11 @@
           ]
         }
       ],
-      "artifactName": "${productName}-Setup-${version}.${ext}"
+      "artifactName": "${productName}-Setup-${version}.${ext}",
+      "icon": "build-assets/icon.ico",
+      "publisherName": "AutoResume",
+      "requestedExecutionLevel": "asInvoker",
+      "verifyUpdateCodeSignature": false
     },
     "nsis": {
       "oneClick": false,
@@ -78,7 +85,10 @@
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "BOSS自动招呼助手"
+      "shortcutName": "BOSS自动招呼助手",
+      "installerIcon": "build-assets/icon.ico",
+      "uninstallerIcon": "build-assets/icon.ico",
+      "installerHeaderIcon": "build-assets/icon.ico"
     },
     "mac": {
       "target": [

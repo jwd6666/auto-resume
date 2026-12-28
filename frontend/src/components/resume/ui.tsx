@@ -10,7 +10,7 @@ export function Modal({ open, onClose, title, icon, badge, children }: {
     <div className="fixed inset-0 z-50 flex items-center justify-center" onClick={onClose}>
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
       <div
-        className="relative bg-surface-800 border border-slate-700/60 rounded-xl shadow-2xl w-[560px] max-w-[92vw] max-h-[80vh] flex flex-col animate-fade-in"
+        className="relative bg-surface-900 border border-slate-800 rounded-2xl shadow-2xl w-[560px] max-w-[92vw] max-h-[80vh] flex flex-col animate-fade-in"
         onClick={e => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-3 border-b border-slate-700/30 shrink-0">

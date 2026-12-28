@@ -281,12 +281,15 @@ export function AICopyPage() {
   return (
     <div className="p-5 h-full flex flex-col animate-fade-in min-h-0">
       {/* Header */}
-      <div className="flex items-center justify-between mb-4 flex-wrap gap-3 shrink-0">
-        <div>
-          <h1 className="text-xl font-bold text-slate-100 flex items-center gap-2">
-            AI话术生成
-          </h1>
-          <p className="text-sm text-slate-500 mt-0.5">使用AI生成个性化打招呼话术</p>
+      <div className="card p-4 mb-4 flex items-center justify-between flex-wrap gap-3 shrink-0">
+        <div className="flex items-center gap-3.5">
+          <div className="p-3 rounded-xl bg-orange-500 text-white shadow-lg shadow-orange-500/25 shrink-0">
+            <Sparkles size={22} />
+          </div>
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-slate-100">AI话术生成</h1>
+            <p className="text-sm text-slate-500 mt-0.5">使用AI生成个性化打招呼话术</p>
+          </div>
         </div>
         <div className="flex items-center gap-3 flex-wrap">
           {/* Personal info button */}

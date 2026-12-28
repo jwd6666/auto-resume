@@ -471,7 +471,7 @@ export const BrowserPreview = forwardRef<BrowserPreviewHandle, Props>(function B
   return (
     <div className="flex flex-col h-full min-h-0 bg-surface-850">
       {/* Tab bar */}
-      <div className="shrink-0 flex items-end bg-[#1a1f2e] border-b border-slate-700/30">
+      <div className="shrink-0 flex items-end bg-surface-700 border-b border-slate-700/30">
         <div className="flex items-center h-[34px] px-1 gap-0.5">
           {resume ? (
             <div className="flex items-center gap-1.5 px-3 h-[30px] rounded-t-lg bg-surface-900/80 border border-b-0 border-slate-700/30 text-xs text-slate-200 select-none">
@@ -498,7 +498,7 @@ export const BrowserPreview = forwardRef<BrowserPreviewHandle, Props>(function B
       </div>
 
       {/* Address bar */}
-      <div className="shrink-0 flex items-center gap-1.5 px-2 py-1.5 bg-[#1a1f2e] border-b border-slate-700/20">
+      <div className="shrink-0 flex items-center gap-1.5 px-2 py-1.5 bg-surface-700 border-b border-slate-700/20">
         <div className="flex items-center gap-0.5">
           <button
             onClick={handleGoBack}
@@ -525,7 +525,7 @@ export const BrowserPreview = forwardRef<BrowserPreviewHandle, Props>(function B
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 bg-[#0f1219] border border-slate-700/40 rounded-full px-3 py-1 flex-1 min-w-0">
+        <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-700/60 rounded-full px-3 py-1 flex-1 min-w-0">
           {isFileUrl ? <FolderOpen size={10} className="text-amber-400/70 shrink-0" /> : <Lock size={10} className="text-emerald-500/70 shrink-0" />}
           <span className="text-[11px] text-slate-400 truncate select-all">{currentUrl || 'about:blank'}</span>
         </div>
@@ -639,7 +639,7 @@ export const BrowserPreview = forwardRef<BrowserPreviewHandle, Props>(function B
       </div>
 
       {/* Status bar */}
-      <div className="shrink-0 flex items-center gap-2 px-3 py-1 bg-[#1a1f2e] border-t border-slate-700/20 text-[11px] text-slate-500">
+      <div className="shrink-0 flex items-center gap-2 px-3 py-1 bg-surface-700 border-t border-slate-700/20 text-[11px] text-slate-500">
         {isElectron && fileReady && fileInfo?.path && (
           <span className="truncate max-w-[300px]" title={fileInfo.path}>
             {fileInfo.path}

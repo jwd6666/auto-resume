@@ -7,6 +7,7 @@ import clsx from 'clsx';
 import { agentApi, type InterviewQuestionnaire, type Resume } from '../../api/agentApi';
 import { useJobs } from '../../store/useJobs';
 import { Modal } from '../resume/ui';
+import { PageHeader } from '../common/PageHeader';
 
 interface ChatEntry {
   role: 'user' | 'assistant';
@@ -224,34 +225,31 @@ export function InterviewSimPage() {
   return (
     <div className="p-5 h-full flex flex-col animate-fade-in min-h-0">
       {/* Header */}
-      <div className="flex items-center justify-between mb-4 shrink-0 flex-wrap gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-slate-100 flex items-center gap-2">
-            <MessageCircleQuestion size={20} className="text-accent-purple" />
-            AI 模拟面试
-          </h1>
-          <p className="text-sm text-slate-500 mt-0.5">AI 面试官根据岗位与简历出题，和你进行一轮真实对话</p>
-        </div>
-        {phase === 'chat' && (
-          <div className="flex items-center gap-2">
+      <PageHeader
+        icon={<MessageCircleQuestion size={24} />}
+        accent="purple"
+        title="AI 模拟面试"
+        subtitle="AI 面试官根据岗位与简历出题，和你进行一轮真实对话"
+        actions={phase === 'chat' ? (
+          <>
             <button
               onClick={startInterview}
               disabled={streaming || starting}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-surface-800/60 border border-slate-700/50 text-xs text-slate-300 hover:bg-surface-700/60 transition-colors disabled:opacity-40"
+              className="pill-btn pill-soft disabled:opacity-40"
             >
               <RotateCw size={13} /> 换一套题
             </button>
             <button
               onClick={finishInterview}
               disabled={reporting || streaming || starting}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-accent-purple/15 border border-accent-purple/30 text-xs text-accent-purple hover:bg-accent-purple/25 transition-colors disabled:opacity-40"
+              className="pill-btn pill-purple disabled:opacity-40"
             >
               {reporting ? <Loader2 size={13} className="animate-spin" /> : <ClipboardCheck size={13} />}
               {reporting ? '正在生成复盘…' : '结束面试并复盘'}
             </button>
-          </div>
-        )}
-      </div>
+          </>
+        ) : undefined}
+      />
 
       {error && (
         <div className="mb-3 shrink-0 flex items-center gap-2 px-3 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-xs text-red-300">

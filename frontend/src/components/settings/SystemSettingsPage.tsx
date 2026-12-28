@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
-  AlertTriangle, Bell, CheckCircle2, Gauge, Globe, KeyRound, Loader2, LogIn, RefreshCw, XCircle,
+  AlertTriangle, Bell, CalendarCheck, CheckCircle2, Copy, Gauge, Gift, Globe, KeyRound, Loader2, LogIn, RefreshCw, Settings, Users, XCircle,
 } from 'lucide-react';
+import { PageHeader } from '../common/PageHeader';
 import { updateApi, type UpdateStatus } from '../../api/updateApi';
-import { authApi, type UsageStats } from '../../api/authApi';
+import { authApi, type CheckinStatus, type InviteInfo, type UsageStats } from '../../api/authApi';
 import { settingsApi, type BrowserMode, type BrowserSettings } from '../../api/settingsApi';
 
 interface SystemSettingsPageProps {
@@ -29,6 +30,13 @@ export function SystemSettingsPage({ userAccount }: SystemSettingsPageProps) {
   const [usage, setUsage] = useState<UsageStats | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
   const [usageError, setUsageError] = useState<string | null>(null);
+
+  // 签到 / 邀请
+  const [checkin, setCheckin] = useState<CheckinStatus | null>(null);
+  const [checkinBusy, setCheckinBusy] = useState(false);
+  const [checkinMsg, setCheckinMsg] = useState<string | null>(null);
+  const [invite, setInvite] = useState<InviteInfo | null>(null);
+  const [inviteCopied, setInviteCopied] = useState(false);
 
   // 浏览器内核
   const [browser, setBrowser] = useState<BrowserSettings | null>(null);
@@ -98,6 +106,56 @@ export function SystemSettingsPage({ userAccount }: SystemSettingsPageProps) {
   // 登录后自动拉取额度用量
   useEffect(() => { if (userAccount) loadUsage(); }, [userAccount]);
 
+  const loadGrowth = async () => {
+    try { setCheckin(await authApi.checkinStatus()); } catch { /* 云端不可达时不阻塞页面 */ }
+    try { setInvite(await authApi.invite()); } catch { /* ignore */ }
+  };
+  useEffect(() => { if (userAccount) loadGrowth(); }, [userAccount]);
+
+  const doCheckin = async () => {
+    if (checkinBusy || checkin?.checked_today) return;
+    setCheckinBusy(true);
+    setCheckinMsg(null);
+    try {
+      const r = await authApi.checkin();
+      setCheckinMsg(
+        `签到成功 +${r.reward.toLocaleString('zh-CN')} Tokens${r.streak_bonus_applied ? '（含连签加成）' : ''}，已连签 ${r.streak} 天`
+      );
+      await Promise.all([loadGrowth(), loadUsage()]);
+      window.dispatchEvent(new Event('autoresume:checkin-changed'));
+    } catch (e: any) {
+      setCheckinMsg(e.message || '签到失败');
+      await loadGrowth();
+    } finally {
+      setCheckinBusy(false);
+    }
+  };
+
+  const copyInvite = async () => {
+    if (!invite?.invite_code) return;
+    const text = `我在用 AutoResume（AI 求职自动化助手），注册时填我的邀请码 ${invite.invite_code}，你我都能得 Token 奖励额度！`;
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch { /* ignore */ }
+    }
+    if (ok) {
+      setInviteCopied(true);
+      setTimeout(() => setInviteCopied(false), 2000);
+    }
+  };
+
   const fmt = (n: number) => (n ?? 0).toLocaleString('zh-CN');
   const usagePct = usage ? Math.min(100, Math.round((usage.today_tokens / Math.max(1, usage.daily_quota)) * 100)) : 0;
 
@@ -118,16 +176,33 @@ export function SystemSettingsPage({ userAccount }: SystemSettingsPageProps) {
 
   return (
     <div className="p-5 h-full overflow-y-auto scrollbar-thin animate-fade-in">
-      <div className="mb-4">
-        <h1 className="text-xl font-bold text-slate-100">系统设置</h1>
-        <p className="text-sm text-slate-500 mt-0.5">配置应用偏好</p>
-      </div>
+      <PageHeader
+        icon={<Settings size={24} />}
+        accent="amber"
+        title="系统设置"
+        subtitle="配置账号安全、浏览器内核、软件更新与奖励额度"
+        actions={userAccount ? (
+          <button
+            onClick={doCheckin}
+            disabled={checkinBusy || !checkin || checkin.checked_today}
+            className={`pill-btn ${checkin?.checked_today ? 'pill-soft' : 'pill-amber'}`}
+          >
+            {checkinBusy ? <Loader2 size={14} className="animate-spin" /> : <CalendarCheck size={14} />}
+            {checkin?.checked_today ? '今日已签到' : `签到领 +${fmt(checkin?.base_reward ?? 20000)}`}
+          </button>
+        ) : undefined}
+      />
 
       {/* 账号安全 */}
       <div className="card p-5 mb-4">
-        <div className="flex items-center gap-2 mb-4">
-          <KeyRound size={16} className="text-brand-400" />
-          <h2 className="text-sm font-semibold text-slate-200">账号安全</h2>
+        <div className="flex items-center gap-2.5 mb-4">
+          <div className="w-8 h-8 rounded-lg bg-blue-500 text-white flex items-center justify-center shadow-sm">
+            <KeyRound size={16} />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-slate-100">账号安全</h2>
+            <p className="text-[11px] text-slate-500">登录账号信息与安全设置</p>
+          </div>
         </div>
 
         {userAccount ? (
@@ -198,11 +273,18 @@ export function SystemSettingsPage({ userAccount }: SystemSettingsPageProps) {
 
       {/* 浏览器内核 */}
       <div className="card p-5 mb-4">
-        <div className="flex items-center gap-2 mb-4">
-          <Globe size={16} className="text-brand-400" />
-          <h2 className="text-sm font-semibold text-slate-200">浏览器内核</h2>
+        <div className="flex items-center gap-2.5 mb-4">
+          <div className="w-8 h-8 rounded-lg bg-teal-500 text-white flex items-center justify-center shadow-sm">
+            <Globe size={16} />
+          </div>
+          <div className="flex items-center gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-100">浏览器内核</h2>
+              <p className="text-[11px] text-slate-500">独立浏览器环境，多账号互不干扰</p>
+            </div>
+          </div>
           {browser?.resolved && (
-            <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">
+            <span className="ml-auto text-[11px] px-2.5 py-1 rounded-full bg-slate-800 text-slate-400">
               {browser.resolved.source_label}
             </span>
           )}
@@ -302,9 +384,14 @@ export function SystemSettingsPage({ userAccount }: SystemSettingsPageProps) {
 
       {/* 更新设置 */}
       <div className="card p-5 mb-4">
-        <div className="flex items-center gap-2 mb-4">
-          <RefreshCw size={16} className="text-brand-400" />
-          <h2 className="text-sm font-semibold text-slate-200">软件更新</h2>
+        <div className="flex items-center gap-2.5 mb-4">
+          <div className="w-8 h-8 rounded-lg bg-indigo-500 text-white flex items-center justify-center shadow-sm">
+            <RefreshCw size={16} />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-slate-100">软件更新</h2>
+            <p className="text-[11px] text-slate-500">版本检查与更新提醒</p>
+          </div>
         </div>
 
         {/* 当前版本 + 检查按钮 */}
@@ -380,9 +467,14 @@ export function SystemSettingsPage({ userAccount }: SystemSettingsPageProps) {
 
       {/* 额度用量 */}
       <div className="card p-5">
-        <div className="flex items-center gap-2 mb-4">
-          <Gauge size={16} className="text-brand-400" />
-          <h2 className="text-sm font-semibold text-slate-200">额度用量</h2>
+        <div className="flex items-center gap-2.5 mb-4">
+          <div className="w-8 h-8 rounded-lg bg-purple-500 text-white flex items-center justify-center shadow-sm">
+            <Gauge size={16} />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-slate-100">额度用量</h2>
+            <p className="text-[11px] text-slate-500">每日基础额度与永久奖励池使用情况</p>
+          </div>
         </div>
 
         {userAccount ? (
@@ -425,7 +517,26 @@ export function SystemSettingsPage({ userAccount }: SystemSettingsPageProps) {
                   style={{ width: `${usagePct}%` }}
                 />
               </div>
-              <div className="text-[10px] text-slate-600 mt-1">今日额度已用 {usagePct}%（每日重置）</div>
+              <div className="text-[10px] text-slate-600 mt-1">今日额度已用 {usagePct}%（每日重置，北京时间 0 点）</div>
+            </div>
+
+            {/* 奖励池：永久余额，日额度用完后自动使用 */}
+            <div className="py-3 border-t border-slate-800/60">
+              <div className="flex items-center justify-between p-3 rounded-xl bg-amber-500/10 border border-amber-500/20">
+                <div>
+                  <div className="text-sm font-medium text-slate-200 flex items-center gap-1.5">
+                    <Gift size={14} className="text-amber-500" />
+                    奖励额度池（永久有效）
+                  </div>
+                  <div className="text-xs text-slate-500 mt-0.5">
+                    今日已用 {fmt(usage?.today_bonus_tokens ?? 0)} Tokens
+                  </div>
+                </div>
+                <div className="text-lg font-bold text-amber-500 tabular-nums">
+                  {fmt(usage?.bonus_balance ?? 0)}
+                </div>
+              </div>
+              <div className="text-[10px] text-slate-600 mt-1.5">每日基础额度用完后自动使用奖励池；签到、邀请好友可获得奖励额度</div>
             </div>
 
             {/* 用量明细：区分打招呼 / 对话等功能来源 */}
@@ -464,6 +575,102 @@ export function SystemSettingsPage({ userAccount }: SystemSettingsPageProps) {
           </div>
         )}
       </div>
+
+      {/* 签到与邀请 */}
+      {userAccount && (
+        <div className="card p-5 mt-4">
+          <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-orange-500 text-white flex items-center justify-center shadow-sm">
+                <CalendarCheck size={16} />
+              </div>
+              <div>
+                <h2 className="text-sm font-semibold text-slate-100">签到与邀请</h2>
+                <p className="text-[11px] text-slate-500">每日签到与邀请好友，赢取永久奖励额度</p>
+              </div>
+            </div>
+            <span className="badge-new">福利中心</span>
+          </div>
+
+          {/* 每日签到 */}
+          <div className="flex items-center justify-between py-3 border-t border-slate-800/60">
+            <div>
+              <div className="text-sm text-slate-300 flex items-center gap-2">
+                每日签到
+                {checkin?.enabled === false && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-500/15 text-slate-400">暂未开放</span>}
+              </div>
+              <div className="text-xs text-slate-500 mt-0.5">
+                {checkin?.enabled === false
+                  ? '签到活动暂未开放，连签记录已保留，开放后可继续累计'
+                  : checkin ? (
+                    <>
+                      每天 +{fmt(checkin.base_reward)} Tokens
+                      {checkin.streak_bonus > 0 && ` · 连签满 ${checkin.streak_cycle} 天当天额外 +${fmt(checkin.streak_bonus)}`}
+                      {checkin.streak > 0 && ` · 已连签 ${checkin.streak} 天`}
+                    </>
+                  ) : '每日签到领奖励额度'}
+              </div>
+              {checkinMsg && <div className="text-xs text-emerald-400 mt-1">{checkinMsg}</div>}
+            </div>
+            <button
+              onClick={doCheckin}
+              disabled={checkinBusy || !checkin || checkin.checked_today || checkin.enabled === false}
+              className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs transition-colors disabled:opacity-60 ${
+                checkin?.enabled === false
+                  ? 'border border-slate-700 text-slate-500 cursor-not-allowed'
+                  : checkin?.checked_today
+                    ? 'border border-slate-700 text-slate-400 cursor-default'
+                    : 'btn-primary'
+              }`}
+            >
+              {checkinBusy ? <Loader2 size={13} className="animate-spin" /> : checkin?.checked_today ? <CheckCircle2 size={13} /> : <CalendarCheck size={13} />}
+              {checkin?.enabled === false ? '暂未开放' : checkin?.checked_today ? '今日已签到' : '立即签到'}
+            </button>
+          </div>
+
+          {/* 邀请有礼 */}
+          <div className="py-3 border-t border-slate-800/60">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-sm text-slate-300 flex items-center gap-1.5">
+                  <Users size={13} className="text-slate-400" />
+                  邀请好友注册
+                  {invite?.enabled === false && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-500/15 text-slate-400">暂未开放</span>}
+                </div>
+                <div className="text-xs text-slate-500 mt-0.5">
+                  {invite?.enabled === false
+                    ? '邀请活动暂未开放，好友仍可填写你的邀请码，但暂不计发奖励'
+                    : invite
+                      ? `好友注册时填你的邀请码：你得 ${fmt(invite.reward_inviter)}，好友得 ${fmt(invite.reward_invitee)} Tokens`
+                      : '邀请好友注册，双方都得奖励额度'}
+                </div>
+              </div>
+              {invite?.invite_code && (
+                <button
+                  onClick={copyInvite}
+                  className={`shrink-0 text-xs ${invite.enabled === false ? 'border border-slate-700 text-slate-400 cursor-default' : 'btn-primary'}`}
+                  title="复制邀请码和邀请文案"
+                >
+                  {inviteCopied ? <CheckCircle2 size={13} /> : <Copy size={13} />}
+                  {inviteCopied ? '已复制' : '复制邀请'}
+                </button>
+              )}
+            </div>
+            {invite?.invite_code && (
+              <div className="mt-2.5 flex items-center gap-3 flex-wrap">
+                <span className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 font-mono text-sm text-amber-600 dark:text-amber-300 font-semibold tracking-widest select-all">
+                  {invite.invite_code}
+                </span>
+                <span className="text-xs text-slate-500">
+                  已邀请 {invite.invited_count} 人 · 累计获得 {fmt(invite.total_reward)} Tokens
+                  {invite.daily_cap > 0 && ` · 今日已计奖 ${invite.today_rewarded_count}/${invite.daily_cap}`}
+                </span>
+              </div>
+            )}
+            <div className="text-[10px] text-slate-600 mt-2">同一台电脑只计一次邀请奖励；奖励进入永久奖励池</div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

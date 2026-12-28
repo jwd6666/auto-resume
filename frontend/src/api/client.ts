@@ -12,7 +12,8 @@ export type TaskStatus =
   | 'paused' | 'stopped' | 'finished' | 'error';
 
 /** 招聘平台；老数据无该字段时按 'boss' 处理 */
-export type PlatformKey = 'boss' | 'zhilian';
+export type PlatformKey = 'boss' | 'zhilian' | 'job51' | 'liepin';
+export type ExecMode = 'parallel' | 'serial';
 
 export interface JobFilter {
   keyword: string;
@@ -26,6 +27,12 @@ export interface JobFilter {
   degree?: string;
   scale?: string;
   exclude_keywords: string[];
+  /** 跳过不活跃 HR（详情页活跃度含「年」「半年」） */
+  filter_dead_hr?: boolean;
+  /** 自定义不活跃文案关键词；空=默认 */
+  dead_hr_keywords?: string[];
+  /** 期望最低月薪（K）；岗位月薪下限低于该值则跳过 */
+  min_salary_k?: number | null;
 }
 
 export interface SubTask {
@@ -43,6 +50,28 @@ export interface AIConfig {
   model: string;
   resume: string;
   expect_jd: string;
+}
+
+/** 多平台计划中的一个平台目标配置 */
+export interface PlatformTarget {
+  platform: PlatformKey;
+  enabled: boolean;
+  daily_limit: number;
+  sub_tasks: SubTask[];
+  resume_name?: string | null;
+  greet_image?: string | null;
+  greetings?: string[];
+  ai_config?: AIConfig | null;
+  interval_seconds?: number | null;
+}
+
+export interface TargetState {
+  platform: string;
+  status: TaskStatus;
+  sent_today: number;
+  daily_limit: number;
+  last_msg?: string;
+  has_login?: boolean;
 }
 
 export interface TaskInfo {
@@ -67,8 +96,13 @@ export interface TaskInfo {
   ai_config?: AIConfig | null;
   /** AI 招呼语发送成功后自动追加发送的固定图片（greet_images 目录下的文件名） */
   greet_image?: string | null;
-  /** 智联投递使用的简历名称；空=使用账号默认简历 */
+  /** 智联/51job/猎聘投递使用的简历名称；空=使用账号默认简历 */
   resume_name?: string | null;
+  /** 多平台投递目标列表；空表示老单平台任务 */
+  platforms?: PlatformTarget[];
+  exec_mode?: ExecMode;
+  target_states?: Record<string, TargetState>;
+  running?: boolean;
 }
 
 export interface ResumeItem {
@@ -95,6 +129,20 @@ export interface TaskCreatePayload {
   ai_config?: AIConfig | null;
   greet_image?: string | null;
   resume_name?: string | null;
+  platforms?: PlatformTarget[];
+  exec_mode?: ExecMode;
+}
+
+export interface PlatformAccountStatus {
+  platform: PlatformKey;
+  meta: Record<string, unknown>;
+  has_login: boolean;
+  login_running: boolean;
+  login_state?: { status: string; last_msg?: string } | null;
+  running_plans: { task_id: string; name: string; status: string }[];
+  resumes: ResumeItem[];
+  fetched_at?: string | null;
+  hint?: string | null;
 }
 
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
@@ -114,11 +162,15 @@ export const api = {
     http<TaskInfo>(`/api/tasks/${id}`, { method: 'PUT', body: JSON.stringify(p) }),
   remove: (id: string) =>
     http<{ ok: boolean }>(`/api/tasks/${id}`, { method: 'DELETE' }),
-  start: (id: string) => http<TaskInfo>(`/api/tasks/${id}/start`, { method: 'POST' }),
-  login: (id: string) => http<TaskInfo>(`/api/tasks/${id}/login`, { method: 'POST' }),
+  start: (id: string, platform?: PlatformKey) =>
+    http<TaskInfo>(`/api/tasks/${id}/start${platform ? `?platform=${encodeURIComponent(platform)}` : ''}`, { method: 'POST' }),
+  login: (id: string, platform?: PlatformKey) =>
+    http<TaskInfo>(`/api/tasks/${id}/login${platform ? `?platform=${encodeURIComponent(platform)}` : ''}`, { method: 'POST' }),
   pause: (id: string) => http<{ ok: boolean }>(`/api/tasks/${id}/pause`, { method: 'POST' }),
   resume: (id: string) => http<{ ok: boolean }>(`/api/tasks/${id}/resume`, { method: 'POST' }),
   stop: (id: string) => http<{ ok: boolean }>(`/api/tasks/${id}/stop`, { method: 'POST' }),
+  stopPlatform: (id: string, platform: PlatformKey) =>
+    http<{ ok: boolean }>(`/api/tasks/${id}/stop-platform/${encodeURIComponent(platform)}`, { method: 'POST' }),
   logs: (id: string, n = 200) =>
     http<{ items: { ts: string; level: string; msg: string }[] }>(
       `/api/tasks/${id}/logs?n=${n}`
@@ -129,11 +181,12 @@ export const api = {
     ),
   resetAiJudged: (id: string) =>
     http<{ ok: boolean; deleted: number }>(`/api/tasks/${id}/reset-ai-judged`, { method: 'POST' }),
-  /** 读取该账号的简历缓存（不触发抓取） */
-  getResumes: (id: string) => http<ResumeCatalog>(`/api/tasks/${id}/resumes`),
-  /** 抓取账号下的简历列表（任务在跑时借用其浏览器，否则起无头浏览器） */
-  refreshResumes: (id: string) =>
-    http<ResumeCatalog>(`/api/tasks/${id}/resumes/refresh`, { method: 'POST' }),
+  /** 读取该平台账号的简历缓存（不触发抓取） */
+  getResumes: (id: string, platform?: PlatformKey) =>
+    http<ResumeCatalog>(`/api/tasks/${id}/resumes${platform ? `?platform=${encodeURIComponent(platform)}` : ''}`),
+  /** 抓取该平台账号下的简历列表 */
+  refreshResumes: (id: string, platform?: PlatformKey) =>
+    http<ResumeCatalog>(`/api/tasks/${id}/resumes/refresh${platform ? `?platform=${encodeURIComponent(platform)}` : ''}`, { method: 'POST' }),
   /** 上传打招呼固定图片 → 保存到后端 data/greet_images，返回文件名 */
   uploadGreetImage: async (file: File): Promise<{ filename: string }> => {
     const fd = new FormData();
@@ -153,8 +206,22 @@ export const api = {
   },
 };
 
+/** 平台账号与简历中心 API（不依赖任务 id，直接按平台共享登录态操作） */
+export const platformApi = {
+  status: (p: PlatformKey) => http<PlatformAccountStatus>(`/api/platforms/${p}/status`),
+  login: (p: PlatformKey) => http<{ ok: boolean }>(`/api/platforms/${p}/login`, { method: 'POST' }),
+  logout: (p: PlatformKey) => http<{ ok: boolean }>(`/api/platforms/${p}/logout`, { method: 'POST' }),
+  resumes: (p: PlatformKey) => http<ResumeCatalog>(`/api/platforms/${p}/resumes`),
+  refreshResumes: (p: PlatformKey) => http<ResumeCatalog>(`/api/platforms/${p}/resumes/refresh`, { method: 'POST' }),
+};
+
 export function openTaskWS(taskId: string, onMessage: (m: any) => void): WebSocket {
-  const wsUrl = withTokenQuery(API_BASE.replace(/^http/, 'ws') + `/api/tasks/ws/${taskId}`);
+  // 纯浏览器开发模式下 API_BASE 为空（走 vite proxy），WebSocket 构造器不接受空 host，
+  // 需要用当前页面的 host 拼出绝对地址；vite 已为 /api 开启 ws 代理
+  const wsBase = API_BASE
+    ? API_BASE.replace(/^http/, 'ws')
+    : `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}`;
+  const wsUrl = withTokenQuery(`${wsBase}/api/tasks/ws/${taskId}`);
   const ws = new WebSocket(wsUrl);
   ws.onmessage = (ev) => {
     try { onMessage(JSON.parse(ev.data)); } catch { /* ignore */ }
