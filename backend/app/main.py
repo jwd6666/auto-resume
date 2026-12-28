@@ -8,10 +8,12 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .api.tasks import router as tasks_router
+from .api.platforms import router as platforms_router
 from .api.resume_agent import router as resume_agent_router
 from .api.auth import router as auth_router
 from .api.updates import router as updates_router
 from .api.settings import router as settings_router
+from .api.recruit import router as recruit_router
 from .core.auth_middleware import CloudAuthMiddleware
 from .core.cloud_auth import cloud_auth
 from .services import storage
@@ -24,6 +26,8 @@ from .services.ai_call_log import init_ai_call_log_db, ai_call_logger
 async def lifespan(app: FastAPI):
     storage.init_db()
     init_resume_db()
+    from .services.recruiter.recruit_store import init_recruit_db
+    init_recruit_db()
     await manager.init()
     await cloud_auth.restore_session()
     yield
@@ -44,9 +48,11 @@ app.add_middleware(
 
 app.include_router(auth_router)
 app.include_router(tasks_router)
+app.include_router(platforms_router)
 app.include_router(resume_agent_router, prefix="/agent")
 app.include_router(updates_router)
 app.include_router(settings_router)
+app.include_router(recruit_router)
 
 
 @app.get("/health")

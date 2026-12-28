@@ -3,14 +3,18 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>AutoResume 管理后台111</title>
+<title>AutoResume 管理后台</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <style>
   body { background: #0b1220; color: #e2e8f0; font-family: -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; margin: 0; }
   .card { background: linear-gradient(180deg, rgba(30,41,59,.75), rgba(15,23,42,.9)); border: 1px solid rgba(148,163,184,.1); border-radius: 12px; }
-  .inp { background: #0b1220; border: 1px solid #334155; border-radius: 8px; padding: 8px 12px; font-size: 14px; color: #e2e8f0; outline: none; width: 100%; transition: border-color .2s; }
-  .inp:focus { border-color: #0ea5e9; }
+  .card-hover { transition: border-color .2s, transform .2s; }
+  .card-hover:hover { border-color: rgba(14,165,233,.35); transform: translateY(-1px); }
+  .inp { background: #0b1220; border: 1px solid #334155; border-radius: 8px; padding: 8px 12px; font-size: 14px; color: #e2e8f0; outline: none; width: 100%; transition: border-color .2s, box-shadow .2s; }
+  .inp:focus { border-color: #0ea5e9; box-shadow: 0 0 0 3px rgba(14,165,233,.15); }
+  .inp::placeholder { color: #475569; }
   .btn { border-radius: 8px; padding: 8px 16px; font-size: 14px; cursor: pointer; border: none; transition: all .15s; display: inline-flex; align-items: center; gap: 6px; }
+  .btn:active { transform: scale(.97); }
   .btn-primary { background: linear-gradient(to right, #0284c7, #0ea5e9); color: #fff; }
   .btn-primary:hover { filter: brightness(1.15); }
   .btn-danger { background: rgba(239,68,68,.15); color: #fca5a5; border: 1px solid rgba(239,68,68,.3); }
@@ -23,6 +27,11 @@
   .badge-admin { background: rgba(139,92,246,.15); color: #c4b5fd; }
   .badge-draft { background: rgba(148,163,184,.15); color: #cbd5e1; }
   .badge-force { background: rgba(245,158,11,.15); color: #fbbf24; }
+  .badge-off { background: rgba(148,163,184,.12); color: #94a3b8; }
+  /* 表格 */
+  table.tbl th { font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: #64748b; font-weight: 600; padding: 10px 12px; background: rgba(15,23,42,.6); border-bottom: 1px solid rgba(148,163,184,.12); white-space: nowrap; }
+  table.tbl td { padding: 10px 12px; }
+  .empty-state { padding: 40px 0; text-align: center; color: #475569; font-size: 13px; }
   /* 侧栏导航 */
   .sidebar { width: 220px; background: #0f172a; border-right: 1px solid rgba(148,163,184,.08); display: flex; flex-direction: column; position: fixed; top: 0; bottom: 0; left: 0; z-index: 40; }
   .nav-link { display: flex; align-items: center; gap: 10px; padding: 10px 16px; margin: 2px 8px; border-radius: 8px; font-size: 14px; color: #94a3b8; cursor: pointer; transition: all .15s; text-decoration: none; }
@@ -30,15 +39,72 @@
   .nav-link.active { background: linear-gradient(to right, rgba(2,132,199,.3), rgba(14,165,233,.1)); color: #fff; border: 1px solid rgba(14,165,233,.25); }
   /* 主内容区 */
   .main-area { margin-left: 220px; min-height: 100vh; }
-  .topbar { height: 56px; background: rgba(15,23,42,.85); backdrop-filter: blur(12px); border-bottom: 1px solid rgba(148,163,184,.08); display: flex; align-items: center; justify-content: space-between; padding: 0 24px; position: sticky; top: 0; z-index: 30; }
+  .topbar { height: 64px; background: rgba(15,23,42,.85); backdrop-filter: blur(12px); border-bottom: 1px solid rgba(148,163,184,.08); display: flex; align-items: center; justify-content: space-between; padding: 0 24px; position: sticky; top: 0; z-index: 30; }
   .content-area { padding: 24px; max-width: 1200px; }
   /* 统计卡 */
-  .stat-card { background: linear-gradient(180deg, rgba(30,41,59,.75), rgba(15,23,42,.9)); border: 1px solid rgba(148,163,184,.1); border-radius: 12px; padding: 20px; }
-  .stat-value { font-size: 28px; font-weight: 700; margin-top: 4px; }
+  .stat-card { background: linear-gradient(180deg, rgba(30,41,59,.75), rgba(15,23,42,.9)); border: 1px solid rgba(148,163,184,.1); border-radius: 12px; padding: 20px; transition: border-color .2s; }
+  .stat-card:hover { border-color: rgba(14,165,233,.3); }
+  .stat-value { font-size: 28px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
   .stat-label { font-size: 13px; color: #64748b; }
+  /* 卡片标题 */
+  .card-title { font-size: 14px; font-weight: 600; color: #e2e8f0; }
+  .card-sub { font-size: 12px; color: #64748b; margin-top: 2px; line-height: 1.5; }
+  .section-head { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; }
+  .section-icon { width: 36px; height: 36px; border-radius: 10px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  /* 统一 Toggle */
+  .toggle { position: relative; width: 44px; height: 24px; border-radius: 999px; background: #475569; border: none; cursor: pointer; transition: background .2s; flex-shrink: 0; }
+  .toggle-dot { position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.4); transition: transform .2s; }
+  .toggle[data-on="1"] { background: #0ea5e9; }
+  .toggle[data-on="1"] .toggle-dot { transform: translateX(20px); }
+  .toggle:disabled { opacity: .5; cursor: not-allowed; }
+  .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-top: 1px solid rgba(148,163,184,.08); }
+  .switch-row:first-child { border-top: none; padding-top: 0; }
+  .switch-row:last-child { padding-bottom: 0; }
+  .switch-state { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px; margin-left: 8px; vertical-align: middle; }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field label { font-size: 12px; color: #94a3b8; }
+  .field .hint { font-size: 11px; color: #475569; }
+  .field .inp { font-variant-numeric: tabular-nums; }
+  .group-title { font-size: 12px; font-weight: 600; color: #7dd3fc; letter-spacing: .04em; margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
+  .group-title::after { content: ''; flex: 1; height: 1px; background: rgba(148,163,184,.1); }
+  /* 页内提示条 */
+  .inline-msg { font-size: 12px; margin-top: 8px; display: none; }
+  .inline-msg.show { display: block; }
+  /* Toast */
+  #toastWrap { position: fixed; top: 76px; right: 24px; z-index: 100; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+  .toast { pointer-events: auto; min-width: 220px; max-width: 380px; padding: 10px 14px; border-radius: 10px; font-size: 13px; line-height: 1.5; background: #1e293b; border: 1px solid rgba(148,163,184,.2); box-shadow: 0 10px 30px rgba(0,0,0,.4); display: flex; align-items: flex-start; gap: 10px; animation: toastIn .2s ease-out; }
+  .toast.leaving { animation: toastOut .2s ease-in forwards; }
+  .toast-ok { border-color: rgba(16,185,129,.4); }
+  .toast-err { border-color: rgba(239,68,68,.45); }
+  .toast-info { border-color: rgba(14,165,233,.45); }
+  @keyframes toastIn { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
+  @keyframes toastOut { to { opacity: 0; transform: translateX(12px); } }
+  /* 对话框（替代原生 confirm / prompt） */
+  #modalMask { position: fixed; inset: 0; background: rgba(2,6,23,.65); backdrop-filter: blur(2px); z-index: 90; display: none; align-items: center; justify-content: center; }
+  #modalMask.show { display: flex; }
+  .modal { width: 100%; max-width: 440px; margin: 0 16px; background: #0f172a; border: 1px solid rgba(148,163,184,.18); border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.5); animation: modalIn .15s ease-out; }
+  @keyframes modalIn { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
+  .modal-title { font-size: 15px; font-weight: 600; }
+  .modal-body { font-size: 13px; color: #94a3b8; line-height: 1.7; white-space: pre-line; max-height: 40vh; overflow: auto; }
+  .modal.danger .modal-title { color: #fca5a5; }
 </style>
 </head>
 <body>
+
+<!-- 全局 Toast -->
+<div id="toastWrap"></div>
+<!-- 全局对话框（替代原生 confirm / prompt） -->
+<div id="modalMask">
+  <div id="modalBox" class="modal">
+    <div class="modal-title" id="modalTitle"></div>
+    <div class="modal-body" id="modalBody"></div>
+    <input id="modalInput" class="inp hidden" />
+    <div class="flex justify-end gap-2 mt-5">
+      <button id="modalCancel" class="btn btn-ghost text-xs">取消</button>
+      <button id="modalOk" class="btn btn-primary text-xs">确定</button>
+    </div>
+  </div>
+</div>
 
 <!-- ═════════ 登录视图 ═════════ -->
 <div id="loginView" class="min-h-screen flex items-center justify-center">
@@ -101,6 +167,10 @@
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg>
         用量统计
       </a>
+      <a class="nav-link" data-page="growth" onclick="switchPage('growth')">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+        增长配置
+      </a>
     </div>
     <div class="p-4 border-t border-slate-800/60">
       <div class="text-xs text-slate-500" id="meLabel"></div>
@@ -112,8 +182,12 @@
   <div class="main-area">
     <!-- 顶栏 -->
     <div class="topbar">
-      <h2 id="pageTitle" class="text-base font-semibold">仪表盘</h2>
+      <div>
+        <h2 id="pageTitle" class="text-base font-semibold">仪表盘</h2>
+        <div id="pageDesc" class="text-[11px] text-slate-500 mt-0.5"></div>
+      </div>
       <div class="flex items-center gap-2">
+        <span id="smtpDot" class="hidden text-[11px] text-slate-500 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full inline-block"></span><span id="smtpDotText"></span></span>
         <a href="/docs" target="_blank" class="btn btn-ghost text-xs">API 文档</a>
       </div>
     </div>
@@ -121,62 +195,96 @@
     <!-- ── 仪表盘 ── -->
     <div id="page-dashboard" class="content-area">
       <div class="grid grid-cols-4 gap-4 mb-6">
-        <div class="stat-card"><div class="stat-label">总用户</div><div id="statTotal" class="stat-value">—</div></div>
-        <div class="stat-card"><div class="stat-label">封禁中</div><div id="statBanned" class="stat-value text-red-400">—</div></div>
-        <div class="stat-card"><div class="stat-label">今日 Token</div><div id="statDashTodayTokens" class="stat-value" style="color:#38bdf8">—</div></div>
-        <div class="stat-card"><div class="stat-label">累计 Token</div><div id="statDashTotalTokens" class="stat-value" style="color:#a78bfa">—</div></div>
+        <div class="stat-card"><div class="stat-label">总用户</div><div id="statTotal" class="stat-value">—</div><div class="text-[11px] text-slate-600 mt-1">含管理员</div></div>
+        <div class="stat-card"><div class="stat-label">封禁中</div><div id="statBanned" class="stat-value text-red-400">—</div><div class="text-[11px] text-slate-600 mt-1">登录与心跳均被拒绝</div></div>
+        <div class="stat-card"><div class="stat-label">今日 Token</div><div id="statDashTodayTokens" class="stat-value" style="color:#38bdf8">—</div><div class="text-[11px] text-slate-600 mt-1">基础额度 + 奖励池</div></div>
+        <div class="stat-card"><div class="stat-label">累计 Token</div><div id="statDashTotalTokens" class="stat-value" style="color:#a78bfa">—</div><div class="text-[11px] text-slate-600 mt-1">自上线以来</div></div>
+      </div>
+      <div class="grid grid-cols-3 gap-4 mb-6">
+        <div class="card card-hover p-4 cursor-pointer" onclick="switchPage('users')">
+          <div class="stat-label">近 24h 活跃</div>
+          <div id="statActive24h" class="text-xl font-semibold mt-1" style="color:#6ee7b7">—</div>
+        </div>
+        <div class="card card-hover p-4 cursor-pointer" onclick="switchPage('growth')">
+          <div class="stat-label">奖励池发放总量</div>
+          <div id="statBonusTotal" class="text-xl font-semibold mt-1" style="color:#fbbf24">—</div>
+        </div>
+        <div class="card card-hover p-4 cursor-pointer" onclick="switchPage('growth')">
+          <div class="stat-label">增长开关</div>
+          <div id="statSwitches" class="text-sm mt-1 text-slate-300">—</div>
+        </div>
       </div>
       <div class="card p-5">
-        <h3 class="text-sm font-semibold mb-3">最近活跃用户</h3>
-        <table class="w-full text-sm"><thead><tr class="text-left text-xs text-slate-500 border-b border-slate-800"><th class="py-2">账号</th><th>昵称</th><th>状态</th><th>最近心跳</th></tr></thead><tbody id="dashActiveUsers"></tbody></table>
+        <div class="section-head">
+          <div class="section-icon" style="background:rgba(14,165,233,.15);color:#7dd3fc"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/></svg></div>
+          <div><div class="card-title">最近活跃用户</div><div class="card-sub">24 小时内有心跳的账号</div></div>
+        </div>
+        <table class="w-full text-sm tbl"><thead><tr class="text-left"><th>账号</th><th>昵称</th><th>状态</th><th>最近心跳</th></tr></thead><tbody id="dashActiveUsers"></tbody></table>
       </div>
     </div>
 
     <!-- ── 用户管理 ── -->
     <div id="page-users" class="content-area hidden">
       <div class="card p-5 mb-5">
-        <h3 class="text-sm font-semibold mb-3">创建用户</h3>
+        <div class="section-head">
+          <div class="section-icon" style="background:rgba(16,185,129,.15);color:#6ee7b7"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="22" y1="11" x2="16" y2="11"/></svg></div>
+          <div><div class="card-title">创建用户</div><div class="card-sub">管理员人工开通，不受自助注册开关影响；留空密码默认 123456</div></div>
+        </div>
         <div class="grid grid-cols-4 gap-3">
           <input id="newaccount" class="inp" placeholder="账号（自定义用户名均可）" />
-          <input id="newPass" class="inp" placeholder="密码（留空默认 123456）" />
+          <input id="newPass" class="inp" type="password" placeholder="密码（留空默认 123456）" autocomplete="new-password" />
           <input id="newNickname" class="inp" placeholder="昵称（可选）" />
           <button class="btn btn-primary justify-center" onclick="createUser()">创建用户</button>
         </div>
-        <p id="createMsg" class="text-xs mt-2 hidden"></p>
+        <p id="createMsg" class="inline-msg"></p>
       </div>
       <div class="card p-5">
         <div class="flex items-center gap-3 mb-3">
-          <input id="searchKw" class="inp" style="max-width:260px" placeholder="搜索账号 / 昵称" oninput="loadUsers()" />
+          <div class="relative">
+            <input id="searchKw" class="inp" style="max-width:260px;padding-left:32px" placeholder="搜索账号 / 昵称" oninput="loadUsers()" />
+            <svg class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          </div>
           <select id="filterStatus" class="inp" style="width:120px" onchange="loadUsers()"><option value="">全部状态</option><option value="active">正常</option><option value="banned">已封禁</option></select>
           <div class="flex-1"></div>
           <span id="pageInfo" class="text-xs text-slate-500"></span>
           <button class="btn btn-ghost text-xs" onclick="prevPage()">上一页</button>
           <button class="btn btn-ghost text-xs" onclick="nextPage()">下一页</button>
         </div>
-        <table class="w-full text-sm"><thead><tr class="text-left text-xs text-slate-500 border-b border-slate-800"><th class="py-2">ID</th><th>账号</th><th>昵称</th><th>角色</th><th>状态</th><th>最近登录</th><th>最近心跳</th><th class="text-right">操作</th></tr></thead><tbody id="userRows"></tbody></table>
+        <table class="w-full text-sm tbl"><thead><tr class="text-left"><th>ID</th><th>账号</th><th>昵称</th><th>角色</th><th>状态</th><th>奖励池 / 邀请</th><th>最近登录</th><th>最近心跳</th><th class="text-right">操作</th></tr></thead><tbody id="userRows"></tbody></table>
       </div>
     </div>
 
     <!-- ── 版本管理 ── -->
     <div id="page-releases" class="content-area hidden">
       <div class="card p-5 mb-5">
-        <h3 class="text-sm font-semibold mb-3">发布新版本</h3>
+        <div class="section-head">
+          <div class="section-icon" style="background:rgba(14,165,233,.15);color:#7dd3fc"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></div>
+          <div><div class="card-title">发布新版本</div><div class="card-sub">上传 electron-builder 打出的 <code class="text-slate-400">Setup-x.x.x.exe</code> 后，客户端可在应用内一键下载、静默安装并自动重启；不上传安装包则只能跳浏览器外链下载。保存后为草稿，点击「发布」才会推送给客户端。</div></div>
+        </div>
         <div class="grid grid-cols-12 gap-3">
-          <input id="relVersion" class="inp col-span-2" placeholder="版本号（如 1.2.0）" />
-          <input id="relUrl" class="inp col-span-5" placeholder="下载外链（官网/网盘直链）" />
+          <input id="relVersion" class="inp col-span-2" placeholder="版本号（如 0.2.4）" />
+          <input id="relUrl" class="inp col-span-5" placeholder="外链（可选；上传安装包时留空）" />
           <label class="col-span-2 flex items-center gap-2 text-xs text-slate-400 cursor-pointer"><input id="relForce" type="checkbox" class="accent-sky-500 w-4 h-4" /> 强制更新</label>
           <button class="btn btn-primary col-span-3 justify-center" onclick="createRelease()">保存草稿</button>
         </div>
+        <div class="flex items-center gap-3 mt-3">
+          <label class="btn btn-ghost text-xs cursor-pointer shrink-0">
+            <input id="relFile" type="file" accept=".exe" class="hidden" onchange="releaseFilePicked()" />
+            选择安装包 (.exe)
+          </label>
+          <span id="relFileName" class="text-xs text-slate-400 truncate">未选择安装包</span>
+          <div id="relUploadBar" class="flex-1 h-1.5 rounded-full bg-slate-700/60 overflow-hidden hidden"><div id="relUploadFill" class="h-full bg-sky-500 transition-all" style="width:0%"></div></div>
+          <span id="relUploadPct" class="text-xs text-sky-400 shrink-0"></span>
+        </div>
         <textarea id="relNotes" class="inp mt-3" rows="3" placeholder="更新说明（每行一条，客户端更新横幅中展示）"></textarea>
-        <p id="relMsg" class="text-xs mt-2 hidden"></p>
-        <p class="text-xs text-slate-600 mt-2">保存后为草稿状态，点击「发布」才会推送给客户端。强制更新的版本横幅不可被用户关闭。</p>
+        <p id="relMsg" class="inline-msg"></p>
       </div>
       <div class="card p-5">
         <div class="flex items-center justify-between mb-3">
-          <h3 class="text-sm font-semibold">版本列表</h3>
+          <div class="card-title">版本列表</div>
           <span id="relCount" class="text-xs text-slate-500"></span>
         </div>
-        <table class="w-full text-sm"><thead><tr class="text-left text-xs text-slate-500 border-b border-slate-800"><th class="py-2">ID</th><th>版本号</th><th>更新说明</th><th>下载链接</th><th>强制</th><th>状态</th><th>发布时间</th><th class="text-right">操作</th></tr></thead><tbody id="releaseRows"></tbody></table>
+        <table class="w-full text-sm tbl"><thead><tr class="text-left"><th>ID</th><th>版本号</th><th>更新说明</th><th>安装包 / 下载链接</th><th>强制</th><th>状态</th><th>发布时间</th><th class="text-right">操作</th></tr></thead><tbody id="releaseRows"></tbody></table>
       </div>
     </div>
 
@@ -184,7 +292,10 @@
     <div id="page-models" class="content-area hidden">
       <div class="card p-5 mb-5">
         <div class="flex items-center justify-between mb-3">
-          <h3 id="mdlFormTitle" class="text-sm font-semibold">添加模型模板</h3>
+          <div class="section-head !mb-0">
+            <div class="section-icon" style="background:rgba(139,92,246,.15);color:#c4b5fd"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg></div>
+            <div><div id="mdlFormTitle" class="card-title">添加模型模板</div><div class="card-sub">API Key 只保存在服务端，用户端无需填写即可使用</div></div>
+          </div>
           <button id="mdlCancelEdit" class="btn btn-ghost text-xs hidden" onclick="resetModelForm()">取消编辑</button>
         </div>
         <div class="grid grid-cols-4 gap-3">
@@ -206,14 +317,14 @@
           <input id="mdlSortOrder" class="inp" type="number" placeholder="排序权重" value="0" />
           <button id="mdlSubmitBtn" class="btn btn-primary justify-center" onclick="saveModel()">保存草稿</button>
         </div>
-        <p id="mdlMsg" class="text-xs mt-2 hidden"></p>
+        <p id="mdlMsg" class="inline-msg"></p>
       </div>
       <div class="card p-5">
         <div class="flex items-center justify-between mb-3">
-          <h3 class="text-sm font-semibold">模型模板列表</h3>
+          <div class="card-title">模型模板列表</div>
           <span id="mdlCount" class="text-xs text-slate-500"></span>
         </div>
-        <table class="w-full text-sm"><thead><tr class="text-left text-xs text-slate-500 border-b border-slate-800"><th class="py-2">ID</th><th>名称</th><th>模型 ID</th><th>Base URL</th><th>Key</th><th>状态</th><th>排序</th><th class="text-right">操作</th></tr></thead><tbody id="modelRows"></tbody></table>
+        <table class="w-full text-sm tbl"><thead><tr class="text-left"><th>ID</th><th>名称</th><th>模型 ID</th><th>Base URL</th><th>Key</th><th>状态</th><th>排序</th><th class="text-right">操作</th></tr></thead><tbody id="modelRows"></tbody></table>
       </div>
     </div>
 
@@ -239,7 +350,85 @@
           <button class="btn btn-ghost text-xs" onclick="usagePrevPage()">上一页</button>
           <button class="btn btn-ghost text-xs" onclick="usageNextPage()">下一页</button>
         </div>
-        <table class="w-full text-sm"><thead><tr class="text-left text-xs text-slate-500 border-b border-slate-800"><th class="py-2">用户 ID</th><th>账号</th><th>昵称</th><th>日期</th><th>Token 用量</th><th>请求数</th><th>日额度</th><th class="text-right">操作</th></tr></thead><tbody id="usageRows"></tbody></table>
+        <table class="w-full text-sm tbl"><thead><tr class="text-left"><th>用户 ID</th><th>账号</th><th>昵称</th><th>日期</th><th>Token 用量</th><th>请求数</th><th>奖励池消耗</th><th>日额度</th><th class="text-right">操作</th></tr></thead><tbody id="usageRows"></tbody></table>
+      </div>
+    </div>
+
+    <!-- ── 增长配置 ── -->
+    <div id="page-growth" class="content-area hidden">
+      <!-- 卡 1：功能开关 -->
+      <div class="card p-5 mb-5">
+        <div class="section-head">
+          <div class="section-icon" style="background:rgba(14,165,233,.15);color:#7dd3fc"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg></div>
+          <div class="flex-1">
+            <div class="card-title">功能开关</div>
+            <div class="card-sub">开关改动即时保存并生效，客户端下一次拉取状态时同步显示</div>
+          </div>
+          <span id="smtpState" class="text-xs"></span>
+        </div>
+        <div id="switchList"></div>
+        <p class="text-xs text-slate-600 mt-4 leading-relaxed">验证码邮件通过 QQ 邮箱 SMTP 发送，需在服务端 .env 配置 SMTP_USER / SMTP_PASSWORD（授权码）后重启服务；SMTP 未配置时注册与找回密码均不可发码。</p>
+      </div>
+
+      <!-- 卡 2：奖励数值 -->
+      <div class="card p-5 mb-5">
+        <div class="section-head">
+          <div class="section-icon" style="background:rgba(245,158,11,.15);color:#fbbf24"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></div>
+          <div>
+            <div class="card-title">奖励数值</div>
+            <div class="card-sub">单位 tokens，进入永久奖励池；保存后即时生效，已发放的不追溯</div>
+          </div>
+        </div>
+        <div class="grid grid-cols-3 gap-x-6 gap-y-5">
+          <div>
+            <div class="group-title">注册与基础额度</div>
+            <div class="space-y-4">
+              <div class="field"><label>新用户每日基础额度 <span class="hint">（每日重置）</span></label><input id="gNewUserQuota" class="inp" type="number" min="1" /></div>
+              <div class="field"><label>注册即送（奖励池）<span class="hint">（受「注册赠送」开关控制）</span></label><input id="gRegisterGift" class="inp" type="number" min="0" /></div>
+            </div>
+          </div>
+          <div>
+            <div class="group-title">每日签到</div>
+            <div class="space-y-4">
+              <div class="field"><label>每日签到基础奖励</label><input id="gCheckinReward" class="inp" type="number" min="0" /></div>
+              <div class="field"><label>连签加成（周期当天额外）</label><input id="gStreakBonus" class="inp" type="number" min="0" /></div>
+              <div class="field"><label>连签加成周期（天）</label><input id="gStreakCycle" class="inp" type="number" min="1" /></div>
+            </div>
+          </div>
+          <div>
+            <div class="group-title">邀请有礼</div>
+            <div class="space-y-4">
+              <div class="field"><label>邀请成功：邀请人奖励</label><input id="gInviteInviter" class="inp" type="number" min="0" /></div>
+              <div class="field"><label>邀请成功：被邀人奖励</label><input id="gInviteInvitee" class="inp" type="number" min="0" /></div>
+              <div class="field"><label>每人每日邀请计奖上限（人）</label><input id="gInviteCap" class="inp" type="number" min="0" /></div>
+            </div>
+          </div>
+        </div>
+        <div class="flex items-center gap-3 mt-6 pt-4 border-t border-slate-800/60">
+          <button class="btn btn-primary text-xs" onclick="saveGrowth()">保存奖励数值</button>
+          <button class="btn btn-ghost text-xs" onclick="resetGrowthDefaults()">恢复默认数值</button>
+          <span id="growthSavedAt" class="text-[11px] text-slate-600"></span>
+        </div>
+        <p id="growthMsg" class="inline-msg"></p>
+      </div>
+
+      <!-- 卡 3：规则说明 -->
+      <div class="card p-5">
+        <div class="section-head">
+          <div class="section-icon" style="background:rgba(148,163,184,.15);color:#cbd5e1"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></div>
+          <div>
+            <div class="card-title">规则说明</div>
+            <div class="card-sub">客户端展示与后端结算遵循以下口径</div>
+          </div>
+        </div>
+        <ul class="text-xs text-slate-400 space-y-2 leading-relaxed list-disc pl-5">
+          <li>注册仅支持 <code class="text-slate-300">@qq.com</code> 邮箱，<code class="text-slate-300">@foxmail.com</code> 别名不放行；注册总开关关闭后客户端注册页隐藏发码与注册入口，管理员人工开通不受影响。</li>
+          <li>「注册赠送」关闭后新用户不再获得奖励池额度，每日基础额度不受影响。</li>
+          <li>「每日签到」关闭后客户端隐藏签到卡片与设置页入口，签到接口返回 403，连签天数保留，重新开启后继续累计。</li>
+          <li>「邀请有礼」关闭后注册仍可填写邀请码并留痕，但不计发奖励；重新开启后仅对之后的新注册生效。</li>
+          <li>扣费顺序：先扣每日基础额度（每天重置），用完再扣奖励池（永久余额）。</li>
+          <li>同一设备只计一次邀请奖励；封禁账号的邀请码不计奖。</li>
+        </ul>
       </div>
     </div>
   </div>
@@ -254,17 +443,105 @@ let currentPage = 'dashboard';
 
 const isDev = location.hostname === '127.0.0.1' || location.hostname === 'localhost';
 
+const PAGE_META = {
+  dashboard: ['仪表盘', '用户、用量与增长开关总览'],
+  users: ['用户管理', '人工开通、封禁、改密、设备与奖励池'],
+  releases: ['版本管理', '客户端安装包与更新推送'],
+  models: ['模型管理', '官方模型模板，Key 仅存服务端'],
+  usage: ['用量统计', '按日 / 按用户的额度消耗'],
+  growth: ['增长配置', '注册、签到、邀请的开关与奖励数值'],
+};
+
+/* ── 全局反馈：Toast ── */
+function toast(message, type = 'info', ms = 2600) {
+  const wrap = document.getElementById('toastWrap');
+  const el = document.createElement('div');
+  el.className = 'toast toast-' + (type === 'ok' ? 'ok' : type === 'err' ? 'err' : 'info');
+  const icon = type === 'ok'
+    ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#6ee7b7" strokeWidth="2.5" style="flex-shrink:0;margin-top:1px"><polyline points="20 6 9 17 4 12"/></svg>'
+    : type === 'err'
+      ? '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fca5a5" strokeWidth="2.5" style="flex-shrink:0;margin-top:1px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>'
+      : '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#7dd3fc" strokeWidth="2.5" style="flex-shrink:0;margin-top:1px"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>';
+  el.innerHTML = icon + '<span>' + String(message) + '</span>';
+  wrap.appendChild(el);
+  setTimeout(() => { el.classList.add('leaving'); setTimeout(() => el.remove(), 200); }, ms);
+}
+
+/* ── 全局对话框：替代原生 confirm / prompt ── */
+function openModal({ title, body = '', input = null, okText = '确定', danger = false }) {
+  return new Promise(resolve => {
+    const mask = document.getElementById('modalMask');
+    const box = document.getElementById('modalBox');
+    const bodyEl = document.getElementById('modalBody');
+    const inputEl = document.getElementById('modalInput');
+    const okBtn = document.getElementById('modalOk');
+    const cancelBtn = document.getElementById('modalCancel');
+    document.getElementById('modalTitle').textContent = title;
+    bodyEl.textContent = body;
+    bodyEl.style.display = body ? '' : 'none';
+    box.classList.toggle('danger', !!danger);
+    okBtn.textContent = okText;
+    okBtn.className = 'btn text-xs ' + (danger ? 'btn-danger' : 'btn-primary');
+    if (input) {
+      inputEl.classList.remove('hidden');
+      inputEl.value = input.value ?? '';
+      inputEl.placeholder = input.placeholder || '';
+    } else {
+      inputEl.classList.add('hidden');
+    }
+    mask.classList.add('show');
+    const close = v => {
+      mask.classList.remove('show');
+      okBtn.onclick = cancelBtn.onclick = null;
+      mask.onclick = null;
+      inputEl.onkeydown = null;
+      resolve(v);
+    };
+    okBtn.onclick = () => close(input ? inputEl.value : true);
+    cancelBtn.onclick = () => close(null);
+    mask.onclick = e => { if (e.target === mask) close(null); };
+    inputEl.onkeydown = e => { if (e.key === 'Enter') close(inputEl.value); };
+    setTimeout(() => (input ? inputEl : okBtn).focus(), 30);
+  });
+}
+function uiConfirm(title, body, danger = false) {
+  return openModal({ title, body, danger, okText: danger ? '确认执行' : '确定' });
+}
+function uiPrompt(title, body, { value = '', placeholder = '' } = {}) {
+  return openModal({ title, body, input: { value, placeholder } });
+}
+
+/* 页内提示条（保存结果等） */
+function inlineMsg(id, text, ok) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = text;
+  el.style.color = ok ? '#6ee7b7' : '#fca5a5';
+  el.classList.add('show');
+}
+
 function switchPage(p) {
   currentPage = p;
   document.querySelectorAll('.nav-link').forEach(el => el.classList.toggle('active', el.dataset.page === p));
   document.querySelectorAll('[id^="page-"]').forEach(el => el.classList.toggle('hidden', el.id !== 'page-' + p));
-  const titles = { dashboard: '仪表盘', users: '用户管理', releases: '版本管理', models: '模型管理', usage: '用量统计' };
-  document.getElementById('pageTitle').textContent = titles[p] || '';
+  const meta = PAGE_META[p] || ['', ''];
+  document.getElementById('pageTitle').textContent = meta[0];
+  document.getElementById('pageDesc').textContent = meta[1];
   if (p === 'dashboard') loadDashboard();
   if (p === 'users') { loadStats(); loadUsers(); }
   if (p === 'releases') loadReleases();
   if (p === 'models') loadModels();
   if (p === 'usage') loadUsagePage();
+  if (p === 'growth') loadGrowth();
+}
+
+/** 顶栏 SMTP 状态点（各页共用） */
+function renderSmtpDot(configured) {
+  const wrap = document.getElementById('smtpDot');
+  const dot = wrap.querySelector('span');
+  wrap.classList.remove('hidden');
+  dot.style.background = configured ? '#6ee7b7' : '#f87171';
+  document.getElementById('smtpDotText').textContent = configured ? 'SMTP 正常' : 'SMTP 未配置';
 }
 
 const api = async (path, opts = {}) => {
@@ -319,18 +596,27 @@ async function loadDashboard() {
     document.getElementById('statBanned').textContent = s.banned_users;
     document.getElementById('statDashTodayTokens').textContent = formatTokens(s.today_tokens);
     document.getElementById('statDashTotalTokens').textContent = formatTokens(s.total_tokens);
-    const users = await api('/admin/users?page=1&page_size=10');
+    document.getElementById('statActive24h').textContent = s.active_24h ?? '—';
+    document.getElementById('statBonusTotal').textContent =
+      `${formatTokens(s.bonus_pool_total ?? 0)} 余额 · 已消耗 ${formatTokens(s.bonus_used_total ?? 0)}`;
+    renderSmtpDot(!!s.smtp_configured);
+    const f = s.growth_flags || {};
+    const names = [['register_enabled', '注册'], ['register_gift_enabled', '注册赠送'], ['checkin_enabled', '签到'], ['invite_enabled', '邀请'], ['model_menu_enabled', '模型菜单']];
+    document.getElementById('statSwitches').innerHTML = names
+      .map(([k, n]) => `<span class="switch-state ${f[k] !== false ? 'badge-active' : 'badge-off'}">${n} ${f[k] !== false ? '开' : '关'}</span>`).join(' ');
+    const users = await api('/admin/users?page=1&page_size=30');
     const now = Date.now();
     const active = users.items.filter(u => u.last_heartbeat_at && now - new Date(u.last_heartbeat_at + 'Z') < 86400000);
     const tbody = document.getElementById('dashActiveUsers');
     tbody.innerHTML = '';
+    if (!active.length) { tbody.innerHTML = '<tr><td colspan="4" class="empty-state">近 24 小时无活跃用户</td></tr>'; return; }
     active.slice(0, 8).forEach(u => {
       const tr = document.createElement('tr');
       tr.className = 'border-b border-slate-800/50';
       tr.innerHTML = `<td class="py-2">${u.account}</td><td class="text-slate-400">${u.nickname || '-'}</td><td>${u.status === 'banned' ? '<span class="badge badge-banned">已封禁</span>' : '<span class="badge badge-active">正常</span>'}</td><td class="text-xs text-slate-500">${fmt(u.last_heartbeat_at)}</td>`;
       tbody.appendChild(tr);
     });
-  } catch {}
+  } catch (e) { if (e.message !== 'unauthorized') toast('仪表盘加载失败：' + e.message, 'err'); }
 }
 
 function formatTokens(n) {
@@ -357,21 +643,23 @@ async function loadUsers() {
     document.getElementById('pageInfo').textContent = `共 ${d.total} 人 · 第 ${d.page} 页`;
     const tbody = document.getElementById('userRows');
     tbody.innerHTML = '';
+    if (!d.items.length) { tbody.innerHTML = '<tr><td colspan="9" class="empty-state">没有符合条件的用户</td></tr>'; return; }
     d.items.forEach(u => {
       const tr = document.createElement('tr');
       tr.className = 'border-b border-slate-800/50 hover:bg-slate-800/30';
       tr.innerHTML = `
         <td class="py-2.5 text-slate-500">${u.id}</td>
-        <td>${u.account}</td>
+        <td>${u.account}${u.register_source === 'self' ? ' <span class="badge" style="background:rgba(14,165,233,.15);color:#7dd3fc;font-size:10px">自助</span>' : ''}</td>
         <td class="text-slate-400">${u.nickname || '-'}</td>
         <td>${u.role === 'admin' ? '<span class="badge badge-admin">管理员</span>' : '用户'}</td>
         <td>${u.status === 'banned' ? '<span class="badge badge-banned">已封禁</span>' : '<span class="badge badge-active">正常</span>'}</td>
+        <td class="text-xs"><span style="color:#fbbf24">${formatTokens(u.bonus_tokens || 0)}</span><div class="text-[10px] text-slate-500 mt-0.5">邀请 ${u.invited_count || 0} 人${u.invite_code ? ' · 码 ' + u.invite_code : ''}</div></td>
         <td class="text-xs text-slate-500">${fmt(u.last_login_at)}</td>
         <td class="text-xs text-slate-500">${fmt(u.last_heartbeat_at)}</td>
         <td class="text-right">${actionBtns(u)}</td>`;
       tbody.appendChild(tr);
     });
-  } catch (e) { if (e.message !== 'unauthorized') alert('加载失败：' + e.message); }
+  } catch (e) { if (e.message !== 'unauthorized') toast('用户列表加载失败：' + e.message, 'err'); }
 }
 
 function actionBtns(u) {
@@ -387,6 +675,7 @@ function actionBtns(u) {
     btns += ban;
   }
   btns += `<button class="btn btn-ghost text-xs" onclick="resetPass(${u.id},'${esc(u.account)}')">重置密码</button>`;
+  btns += `<button class="btn btn-ghost text-xs" onclick="adjustUserBonus(${u.id},'${esc(u.account)}',${u.bonus_tokens || 0})">调奖励池</button>`;
   if (u.role !== 'admin' && u.device_bound_at) {
     const dev = esc(u.device_name || '未知设备');
     btns += `<div class="text-[10px] text-slate-500 mt-1">设备：${dev}</div>`
@@ -403,47 +692,128 @@ async function createUser() {
   const password = document.getElementById('newPass').value;
   const nickname = document.getElementById('newNickname').value.trim();
   const msg = document.getElementById('createMsg');
-  msg.classList.add('hidden');
-  if (account.length < 3) { msg.className = 'text-xs mt-2 text-red-400'; msg.textContent = '账号至少 3 个字符（用户名或邮箱均可）'; msg.classList.remove('hidden'); return; }
+  if (account.length < 3) { inlineMsg('createMsg', '账号至少 3 个字符（用户名或邮箱均可）', false); return; }
   try {
     const body = { account, nickname };
     if (password.trim()) body.password = password;  // 留空则走后端默认 123456
     await api('/admin/users', { method: 'POST', body: JSON.stringify(body) });
     const initPass = password.trim() ? '自定义密码' : '123456';
-    msg.className = 'text-xs mt-2 text-emerald-400'; msg.textContent = `用户 ${account} 创建成功，初始密码：${initPass}`;
-    msg.classList.remove('hidden');
+    inlineMsg('createMsg', `用户 ${account} 创建成功，初始密码：${initPass}`, true);
     document.getElementById('newaccount').value = ''; document.getElementById('newPass').value = ''; document.getElementById('newNickname').value = '';
     await Promise.all([loadStats(), loadUsers()]);
-  } catch (e) { msg.className = 'text-xs mt-2 text-red-400'; msg.textContent = e.message; msg.classList.remove('hidden'); }
+  } catch (e) { inlineMsg('createMsg', e.message, false); }
 }
 
 async function banUser(id, account) {
-  const reason = prompt(`封禁用户 ${account}\n封禁原因：`, '违规使用');
-  if (reason === null) return;
-  try { await api(`/admin/users/${id}/ban`, { method: 'POST', body: JSON.stringify({ reason }) }); await Promise.all([loadStats(), loadUsers()]); } catch (e) { alert(e.message); }
+  const reason = await uiPrompt(`封禁用户 ${account}`, '请填写封禁原因（用户端会看到）：', { value: '违规使用' });
+  if (!reason) return;
+  try { await api(`/admin/users/${id}/ban`, { method: 'POST', body: JSON.stringify({ reason }) }); toast(`已封禁 ${account}`, 'ok'); await Promise.all([loadStats(), loadUsers()]); } catch (e) { toast(e.message, 'err'); }
 }
 async function unbanUser(id) {
-  if (!confirm('确认解封？')) return;
-  try { await api(`/admin/users/${id}/unban`, { method: 'POST' }); await Promise.all([loadStats(), loadUsers()]); } catch (e) { alert(e.message); }
+  if (!(await uiConfirm('解封用户', '解封后该用户可立即登录并恢复心跳。'))) return;
+  try { await api(`/admin/users/${id}/unban`, { method: 'POST' }); toast('已解封', 'ok'); await Promise.all([loadStats(), loadUsers()]); } catch (e) { toast(e.message, 'err'); }
 }
 async function unbindDevice(id, device) {
-  if (!confirm(`确认解绑 ${id} 号用户当前绑定的设备（${device}）？\n解绑后该账号可在新电脑登录，现有登录会立即失效。`)) return;
-  try { await api(`/admin/users/${id}/unbind-device`, { method: 'POST' }); await loadUsers(); } catch (e) { alert(e.message); }
+  if (!(await uiConfirm('解绑设备', `确认解绑 ${id} 号用户当前绑定的设备（${device}）？\n解绑后该账号可在新电脑登录，现有登录会立即失效。`, true))) return;
+  try { await api(`/admin/users/${id}/unbind-device`, { method: 'POST' }); toast('设备已解绑', 'ok'); await loadUsers(); } catch (e) { toast(e.message, 'err'); }
 }
 async function resetPass(id, account) {
-  const pw = prompt(`重置 ${account} 的密码（留空取消，输入 123456 等简单密码亦可）：`);
+  const pw = await uiPrompt(`重置 ${account} 的密码`, '输入新密码（至少 6 位）：', { placeholder: '新密码' });
   if (!pw) return;
-  try { await api(`/admin/users/${id}`, { method: 'PUT', body: JSON.stringify({ password: pw }) }); alert('密码已重置'); } catch (e) { alert(e.message); }
+  if (pw.length < 6) { toast('密码至少 6 位', 'err'); return; }
+  try { await api(`/admin/users/${id}`, { method: 'PUT', body: JSON.stringify({ password: pw }) }); toast(`${account} 的密码已重置`, 'ok'); } catch (e) { toast(e.message, 'err'); }
 }
 async function deleteUser(id, account) {
-  if (!confirm(`确认永久删除 ${account}？`)) return;
-  try { await api(`/admin/users/${id}`, { method: 'DELETE' }); await Promise.all([loadStats(), loadUsers()]); } catch (e) { alert(e.message); }
+  if (!(await uiConfirm('删除用户', `确认永久删除 ${account}？\n该账号的登录态、用量记录与奖励池余额将一并清除，不可恢复。`, true))) return;
+  try { await api(`/admin/users/${id}`, { method: 'DELETE' }); toast(`已删除 ${account}`, 'ok'); await Promise.all([loadStats(), loadUsers()]); } catch (e) { toast(e.message, 'err'); }
 }
 
 function prevPage() { if (page > 1) { page--; loadUsers(); } }
 function nextPage() { page++; loadUsers(); }
 
 /* ── 版本管理 ── */
+function fmtSize(n) { return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B'; }
+
+/** multipart 上传（带进度）。api() 固定 JSON 头，这里单独用 XHR */
+function apiUpload(path, formData, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', path);
+    xhr.setRequestHeader('Authorization', 'Bearer ' + token);
+    xhr.upload.onprogress = e => { if (onProgress && e.lengthComputable) onProgress(Math.round(e.loaded / e.total * 100)); };
+    xhr.onload = () => {
+      if (xhr.status === 401) { showLogin('登录已过期'); reject(new Error('unauthorized')); return; }
+      let data = {}; try { data = JSON.parse(xhr.responseText || '{}'); } catch (_) { /* noop */ }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else reject(new Error(data.detail || ('HTTP ' + xhr.status)));
+    };
+    xhr.onerror = () => reject(new Error('网络错误，上传中断'));
+    xhr.send(formData);
+  });
+}
+
+function releaseFilePicked() {
+  const f = document.getElementById('relFile').files[0];
+  document.getElementById('relFileName').textContent = f ? `${f.name}（${fmtSize(f.size)}）` : '未选择安装包';
+}
+
+function setUploadProgress(pct) {
+  const bar = document.getElementById('relUploadBar'), fill = document.getElementById('relUploadFill'), label = document.getElementById('relUploadPct');
+  if (pct == null) { bar.classList.add('hidden'); label.textContent = ''; return; }
+  bar.classList.remove('hidden'); fill.style.width = pct + '%'; label.textContent = pct + '%';
+}
+
+async function createRelease() {
+  const version = document.getElementById('relVersion').value.trim();
+  const download_url = document.getElementById('relUrl').value.trim();
+  const notes = document.getElementById('relNotes').value;
+  const force = document.getElementById('relForce').checked;
+  const file = document.getElementById('relFile').files[0];
+  const msg = document.getElementById('relMsg');
+  msg.classList.add('hidden');
+  if (!version) { inlineMsg('relMsg', '版本号必填', false); return; }
+  if (!file && !download_url) { inlineMsg('relMsg', '请选择安装包，或填写外链下载地址', false); return; }
+  try {
+    if (file) {
+      const fd = new FormData();
+      fd.append('version', version); fd.append('notes', notes); fd.append('download_url', download_url); fd.append('force', String(force));
+      fd.append('file', file, file.name);
+      await apiUpload('/admin/releases/upload', fd, setUploadProgress);
+      inlineMsg('relMsg', `版本 ${version} 已上传安装包并保存为草稿`, true);
+    } else {
+      await api('/admin/releases', { method: 'POST', body: JSON.stringify({ version, notes, download_url, force }) });
+      inlineMsg('relMsg', `版本 ${version} 已保存为草稿`, true);
+    }
+    toast(`版本 ${version} 已保存为草稿`, 'ok');
+    document.getElementById('relVersion').value = ''; document.getElementById('relUrl').value = ''; document.getElementById('relNotes').value = ''; document.getElementById('relForce').checked = false;
+    document.getElementById('relFile').value = ''; releaseFilePicked();
+    await loadReleases();
+  } catch (e) { inlineMsg('relMsg', e.message, false); }
+  finally { setUploadProgress(null); }
+}
+
+/** 给已有版本上传/替换安装包：选文件后自动上传 */
+function pickReleaseFileFor(id) {
+  const picker = document.createElement('input');
+  picker.type = 'file'; picker.accept = '.exe';
+  picker.onchange = async () => {
+    const f = picker.files[0]; if (!f) return;
+    const fd = new FormData(); fd.append('file', f, f.name);
+    try {
+      await apiUpload(`/admin/releases/${id}/file`, fd, setUploadProgress);
+      toast('安装包已上传', 'ok');
+      await loadReleases();
+    } catch (e) { toast('上传失败：' + e.message, 'err'); }
+    finally { setUploadProgress(null); }
+  };
+  picker.click();
+}
+
+async function removeReleaseFile(id, version) {
+  if (!(await uiConfirm('删除安装包', `删除版本 ${version} 的安装包？已安装该版本文件地址的客户端将改为跳转外链。`, true))) return;
+  try { await api(`/admin/releases/${id}/file`, { method: 'DELETE' }); toast('安装包已删除', 'ok'); await loadReleases(); } catch (e) { toast(e.message, 'err'); }
+}
+
 async function loadReleases() {
   try {
     const d = await api('/admin/releases');
@@ -456,46 +826,39 @@ async function loadReleases() {
       const tr = document.createElement('tr');
       tr.className = 'border-b border-slate-800/50 hover:bg-slate-800/30';
       const notesPreview = (r.notes || '').split('\n').filter(Boolean).slice(0, 2).join(' / ');
+      const fileCell = r.file_name
+        ? `<span class="badge badge-active mr-1">安装包</span><span class="text-xs text-slate-400">${fmtSize(r.file_size)}</span>
+           <a href="${r.in_app_url}" target="_blank" class="ml-2 text-xs text-sky-400 hover:underline" title="下载地址（客户端站内更新使用）">下载</a>
+           ${r.download_url ? `<div class="text-xs text-slate-500 truncate max-w-44" title="${esc(r.download_url)}">外链：${esc(r.download_url)}</div>` : ''}`
+        : (r.download_url
+            ? `<a href="${r.download_url}" target="_blank" class="text-xs hover:text-brand-400" style="color:inherit">${r.download_url}</a>`
+            : '<span class="text-xs text-amber-500">未上传安装包，也未填外链</span>');
       tr.innerHTML = `
         <td class="py-2.5 text-slate-500">${r.id}</td>
         <td class="font-semibold">${r.version}</td>
         <td class="text-xs text-slate-400 max-w-48 truncate" title="${esc(r.notes)}">${notesPreview || '—'}</td>
-        <td class="text-xs text-slate-400 max-w-44 truncate"><a href="${r.download_url}" target="_blank" class="hover:text-brand-400" style="color:inherit">${r.download_url}</a></td>
+        <td class="text-xs text-slate-400">${fileCell}</td>
         <td>${r.force ? '<span class="badge badge-force">强制</span>' : '<span class="text-xs text-slate-500">否</span>'}</td>
         <td>${r.published ? '<span class="badge badge-active">已发布</span>' : '<span class="badge badge-draft">草稿</span>'}</td>
         <td class="text-xs text-slate-500">${r.published_at ? fmt(r.published_at) : '—'}</td>
-        <td class="text-right">
+        <td class="text-right whitespace-nowrap">
           ${r.published
             ? `<button class="btn btn-ghost text-xs" onclick="togglePublish(${r.id},false)">撤回</button>`
             : `<button class="btn btn-primary text-xs" onclick="togglePublish(${r.id},true)">发布</button>`}
+          <button class="btn btn-ghost text-xs" onclick="pickReleaseFileFor(${r.id})">${r.file_name ? '替换安装包' : '上传安装包'}</button>
+          ${r.file_name ? `<button class="btn btn-ghost text-xs" onclick="removeReleaseFile(${r.id},'${esc(r.version)}')">删除安装包</button>` : ''}
           <button class="btn btn-ghost text-xs" onclick="editRelease(${r.id},'${esc(r.version)}')">编辑</button>
           <button class="btn btn-danger text-xs" onclick="deleteRelease(${r.id},'${esc(r.version)}')">删除</button>
         </td>`;
       tbody.appendChild(tr);
     });
-  } catch (e) { if (e.message !== 'unauthorized') alert('加载失败：' + e.message); }
-}
-
-async function createRelease() {
-  const version = document.getElementById('relVersion').value.trim();
-  const download_url = document.getElementById('relUrl').value.trim();
-  const notes = document.getElementById('relNotes').value;
-  const force = document.getElementById('relForce').checked;
-  const msg = document.getElementById('relMsg');
-  msg.classList.add('hidden');
-  if (!version || !download_url) { msg.className = 'text-xs mt-2 text-red-400'; msg.textContent = '版本号和下载链接必填'; msg.classList.remove('hidden'); return; }
-  try {
-    await api('/admin/releases', { method: 'POST', body: JSON.stringify({ version, notes, download_url, force }) });
-    msg.className = 'text-xs mt-2 text-emerald-400'; msg.textContent = `版本 ${version} 已保存为草稿`; msg.classList.remove('hidden');
-    document.getElementById('relVersion').value = ''; document.getElementById('relUrl').value = ''; document.getElementById('relNotes').value = ''; document.getElementById('relForce').checked = false;
-    await loadReleases();
-  } catch (e) { msg.className = 'text-xs mt-2 text-red-400'; msg.textContent = e.message; msg.classList.remove('hidden'); }
+  } catch (e) { if (e.message !== 'unauthorized') toast('版本列表加载失败：' + e.message, 'err'); }
 }
 
 async function togglePublish(id, published) {
   const action = published ? '发布' : '撤回';
-  if (!confirm(`确认${action}？${published ? '客户端将立即收到更新提示。' : '客户端将不再收到该版本提示。'}`)) return;
-  try { await api(`/admin/releases/${id}/publish`, { method: 'POST', body: JSON.stringify({ published }) }); await loadReleases(); } catch (e) { alert(e.message); }
+  if (!(await uiConfirm(`${action}版本`, published ? '客户端将立即收到该版本的更新提示。' : '客户端将不再收到该版本提示，已下载的安装不受影响。', !published))) return;
+  try { await api(`/admin/releases/${id}/publish`, { method: 'POST', body: JSON.stringify({ published }) }); toast(published ? '已发布' : '已撤回', 'ok'); await loadReleases(); } catch (e) { toast(e.message, 'err'); }
 }
 
 async function editRelease(id, version) {
@@ -503,17 +866,20 @@ async function editRelease(id, version) {
     const d = await api('/admin/releases');
     const r = d.items.find(x => x.id === id);
     if (!r) return;
-    const notes = prompt(`修改 ${version} 的更新说明：`, r.notes); if (notes === null) return;
-    const url = prompt('修改下载链接：', r.download_url); if (url === null) return;
-    const force = confirm('是否强制更新？（确定=强制，取消不强制）');
+    const notes = await uiPrompt(`修改 ${version} 的更新说明`, '每行一条：', { value: r.notes || '' });
+    if (notes === null) return;
+    const url = await uiPrompt('修改外链下载地址', '已上传安装包的版本可留空：', { value: r.download_url || '' });
+    if (url === null) return;
+    const force = await uiConfirm('是否强制更新？', '强制更新的版本横幅不可被用户关闭。');
     await api(`/admin/releases/${id}`, { method: 'PUT', body: JSON.stringify({ notes, download_url: url, force }) });
+    toast('版本信息已更新', 'ok');
     await loadReleases();
-  } catch (e) { alert(e.message); }
+  } catch (e) { toast(e.message, 'err'); }
 }
 
 async function deleteRelease(id, version) {
-  if (!confirm(`确认删除版本 ${version}？`)) return;
-  try { await api(`/admin/releases/${id}`, { method: 'DELETE' }); await loadReleases(); } catch (e) { alert(e.message); }
+  if (!(await uiConfirm('删除版本', `确认删除版本 ${version}？`, true))) return;
+  try { await api(`/admin/releases/${id}`, { method: 'DELETE' }); toast('版本已删除', 'ok'); await loadReleases(); } catch (e) { toast(e.message, 'err'); }
 }
 
 /* ── 工具 ── */
@@ -558,7 +924,7 @@ async function loadModels() {
         </td>`;
       tbody.appendChild(tr);
     });
-  } catch (e) { if (e.message !== 'unauthorized') alert('加载失败：' + e.message); }
+  } catch (e) { if (e.message !== 'unauthorized') toast('模型列表加载失败：' + e.message, 'err'); }
 }
 
 let mdlEditingId = null;
@@ -581,7 +947,7 @@ function resetModelForm() {
   document.getElementById('mdlCtxOut').value = '4096';
   document.getElementById('mdlToolRounds').value = '3';
   document.getElementById('mdlSortOrder').value = '0';
-  document.getElementById('mdlMsg').classList.add('hidden');
+  document.getElementById('mdlMsg').classList.remove('show');
 }
 
 async function saveModel() {
@@ -598,29 +964,27 @@ async function saveModel() {
   const tool_call_rounds = parseInt(document.getElementById('mdlToolRounds').value) || 3;
   const sort_order = parseInt(document.getElementById('mdlSortOrder').value) || 0;
   const msg = document.getElementById('mdlMsg');
-  msg.classList.add('hidden');
-  if (!display_name || !model_id || !base_url) { msg.className = 'text-xs mt-2 text-red-400'; msg.textContent = '名称、模型 ID 和 Base URL 必填'; msg.classList.remove('hidden'); return; }
+  msg.classList.remove('show');
+  if (!display_name || !model_id || !base_url) { inlineMsg('mdlMsg', '名称、模型 ID 和 Base URL 必填', false); return; }
   try {
     if (mdlEditingId) {
       const body = { display_name, model_id, base_url, api_format, full_url, multimodal, model_series, context_input, context_output, tool_call_rounds, sort_order };
       if (api_key) body.api_key = api_key;
       await api(`/admin/models/${mdlEditingId}`, { method: 'PUT', body: JSON.stringify(body) });
-      msg.className = 'text-xs mt-2 text-emerald-400'; msg.textContent = `模型 ${display_name} 已更新`;
-      msg.classList.remove('hidden');
+      toast(`模型 ${display_name} 已更新`, 'ok');
     } else {
       await api('/admin/models', { method: 'POST', body: JSON.stringify({ display_name, model_id, base_url, api_key, api_format, full_url, multimodal, model_series, context_input, context_output, tool_call_rounds, sort_order }) });
-      msg.className = 'text-xs mt-2 text-emerald-400'; msg.textContent = `模型 ${display_name} 已保存为草稿`;
-      msg.classList.remove('hidden');
+      toast(`模型 ${display_name} 已保存为草稿`, 'ok');
     }
     resetModelForm();
     await loadModels();
-  } catch (e) { msg.className = 'text-xs mt-2 text-red-400'; msg.textContent = e.message; msg.classList.remove('hidden'); }
+  } catch (e) { inlineMsg('mdlMsg', e.message, false); }
 }
 
 async function toggleModelPublish(id, published) {
   const action = published ? '发布' : '撤回';
-  if (!confirm(`确认${action}？${published ? '客户端将可以拉取该模型模板。' : '客户端将不再看到该模型模板。'}`)) return;
-  try { await api(`/admin/models/${id}/publish`, { method: 'POST', body: JSON.stringify({ published }) }); await loadModels(); } catch (e) { alert(e.message); }
+  if (!(await uiConfirm(`${action}模型`, published ? '客户端将可以拉取该模型模板。' : '客户端将不再看到该模型模板。', !published))) return;
+  try { await api(`/admin/models/${id}/publish`, { method: 'POST', body: JSON.stringify({ published }) }); toast(published ? '模型已发布' : '模型已撤回', 'ok'); await loadModels(); } catch (e) { toast(e.message, 'err'); }
 }
 
 async function editModel(id) {
@@ -645,14 +1009,14 @@ async function editModel(id) {
     document.getElementById('mdlCtxOut').value = m.context_output ?? 4096;
     document.getElementById('mdlToolRounds').value = m.tool_call_rounds ?? 3;
     document.getElementById('mdlSortOrder').value = m.sort_order ?? 0;
-    document.getElementById('mdlMsg').classList.add('hidden');
+    document.getElementById('mdlMsg').classList.remove('show');
     document.getElementById('mdlFormTitle').scrollIntoView({ behavior: 'smooth', block: 'center' });
-  } catch (e) { alert(e.message); }
+  } catch (e) { toast(e.message, 'err'); }
 }
 
 async function deleteModel(id, name) {
-  if (!confirm(`确认删除模型「${name}」？`)) return;
-  try { await api(`/admin/models/${id}`, { method: 'DELETE' }); await loadModels(); } catch (e) { alert(e.message); }
+  if (!(await uiConfirm('删除模型', `确认删除模型「${name}」？正在使用该模板的用户将无法继续调用。`, true))) return;
+  try { await api(`/admin/models/${id}`, { method: 'DELETE' }); toast('模型已删除', 'ok'); await loadModels(); } catch (e) { toast(e.message, 'err'); }
 }
 
 // 开发模式自动填充密码
@@ -712,7 +1076,7 @@ async function loadUsage() {
     document.getElementById('usagePageInfo').textContent = `共 ${d.total} 条 · 第 ${d.page} 页`;
     const tbody = document.getElementById('usageRows');
     tbody.innerHTML = '';
-    if (!d.items.length) { tbody.innerHTML = '<tr><td colspan="8" class="py-8 text-center text-slate-600">当日无用量数据</td></tr>'; return; }
+    if (!d.items.length) { tbody.innerHTML = '<tr><td colspan="9" class="py-8 text-center text-slate-600">当日无用量数据</td></tr>'; return; }
     const esc = s => String(s).replace(/'/g, "\\'");
     d.items.forEach(u => {
       const pct = u.tokens / (u.quota || 1);
@@ -724,12 +1088,14 @@ async function loadUsage() {
         <td class="text-slate-400">${u.nickname || '-'}</td>
         <td class="text-xs text-slate-500">${u.day}</td>
         <td style="color:${pct >= 0.9 ? '#f87171' : '#38bdf8'}">${formatTokens(u.tokens)} <span class="text-[10px] text-slate-600">(${Math.min(999, Math.round(pct * 100))}%)</span></td>
+        <td class="text-xs text-slate-500">${u.requests}</td>
+        <td class="text-xs" style="color:#fbbf24">${formatTokens(u.bonus_used || 0)}<div class="text-[10px] text-slate-600">余额 ${formatTokens(u.bonus_balance || 0)}</div></td>
         <td class="text-xs ${u.quota_override ? 'text-amber-400' : 'text-slate-500'}">${formatTokens(u.quota)}${u.quota_override ? ' <span class="badge" style="background:rgba(245,158,11,.15);color:#fbbf24;font-size:10px">个人</span>' : ''}</td>
         <td class="text-right"><button class="btn btn-ghost text-xs" onclick="adjustUserQuota(${u.user_id},'${esc(u.account)}',${u.quota},${!!u.quota_override})">${u.quota_override ? '调整额度' : '提升额度'}</button></td>`;
       tbody.appendChild(tr);
     });
     await loadUsageStats();
-  } catch (e) { if (e.message !== 'unauthorized') alert('加载失败：' + e.message); }
+  } catch (e) { if (e.message !== 'unauthorized') toast('用量加载失败：' + e.message, 'err'); }
 }
 
 function usagePrevPage() { if (usagePage > 1) { usagePage--; loadUsage(); } }
@@ -759,32 +1125,36 @@ async function loadGlobalQuota() {
 
 async function editGlobalQuota() {
   const cur = quotaInfo ? quotaInfo.global_quota.toLocaleString() : '';
-  const input = prompt(
-    `设置整体默认日额度（tokens，支持 500k / 2m 简写），对所有未单独设置额度的用户生效。\n当前：${cur}\n输入 0 恢复环境变量默认（${quotaInfo ? quotaInfo.env_default : 'DAILY_TOKEN_QUOTA'}）。`,
-    String(quotaInfo ? quotaInfo.global_quota : '')
+  const input = await uiPrompt(
+    '设置整体默认日额度',
+    `对所有未单独设置额度的用户生效（tokens，支持 500k / 2m 简写）。\n当前：${cur}\n输入 0 恢复环境变量默认（${quotaInfo ? quotaInfo.env_default : 'DAILY_TOKEN_QUOTA'}）。`,
+    { value: String(quotaInfo ? quotaInfo.global_quota : '') }
   );
   if (input === null) return;
   const v = parseQuotaInput(input);
-  if (v === null) { alert('请输入合法的正整数（或 0 恢复默认）'); return; }
+  if (v === null) { toast('请输入合法的正整数（或 0 恢复默认）', 'err'); return; }
   try {
     await api('/admin/quota', { method: 'PUT', body: JSON.stringify({ daily_token_quota: v || null }) });
+    toast('整体额度已更新', 'ok');
     await loadGlobalQuota();
     await loadUsage();  // 刷新列表里跟随默认的用户额度
-  } catch (e) { alert(e.message); }
+  } catch (e) { toast(e.message, 'err'); }
 }
 
 async function adjustUserQuota(userId, account, currentQuota, hasOverride) {
-  const input = prompt(
-    `调整 ${account} 的个人日额度（tokens，支持 500k / 2m 简写，当日即时生效）。\n当前生效：${currentQuota.toLocaleString()}${hasOverride ? '（个人额度）' : '（跟随整体默认）'}\n输入 0 清除个人额度、恢复跟随整体默认。`,
-    String(currentQuota)
+  const input = await uiPrompt(
+    `调整 ${account} 的个人日额度`,
+    `当日即时生效（tokens，支持 500k / 2m 简写）。\n当前生效：${currentQuota.toLocaleString()}${hasOverride ? '（个人额度）' : '（跟随整体默认）'}\n输入 0 清除个人额度、恢复跟随整体默认。`,
+    { value: String(currentQuota) }
   );
   if (input === null) return;
   const v = parseQuotaInput(input);
-  if (v === null) { alert('请输入合法的正整数（或 0 恢复跟随默认）'); return; }
+  if (v === null) { toast('请输入合法的正整数（或 0 恢复跟随默认）', 'err'); return; }
   try {
     await api(`/admin/users/${userId}/quota`, { method: 'PUT', body: JSON.stringify({ daily_token_quota: v || null }) });
+    toast(`${account} 的额度已调整`, 'ok');
     await loadUsage();
-  } catch (e) { alert(e.message); }
+  } catch (e) { toast(e.message, 'err'); }
 }
 
 // 自动恢复
@@ -796,6 +1166,135 @@ async function adjustUserQuota(userId, account, currentQuota, hasOverride) {
     enterAdmin();
   } catch { /* token 失效 */ }
 })();
+
+/* ── 增长配置 ── */
+let growthSettings = null;
+let growthDefaults = null;
+
+/** 四个开关的展示定义：key / 名称 / 说明（开/关各自的效果） */
+const SWITCH_DEFS = [
+  { key: 'register_enabled', name: '自助注册', descOn: '客户端显示注册入口，QQ 邮箱可发码注册', descOff: '客户端隐藏注册入口，发码与注册接口均被拒绝；管理员人工开通不受影响' },
+  { key: 'register_gift_enabled', name: '注册赠送', descOn: `新用户注册即送奖励池额度（当前数值见下方「注册即送」）`, descOff: '新用户注册不再赠送奖励池额度，每日基础额度照常发放' },
+  { key: 'checkin_enabled', name: '每日签到', descOn: '客户端显示签到卡片，签到可得奖励池额度与连签加成', descOff: '客户端隐藏签到卡片与设置页入口，签到接口拒绝；连签天数保留' },
+  { key: 'invite_enabled', name: '邀请有礼', descOn: '好友填邀请码注册后，双方获得奖励池额度', descOff: '注册仍可填邀请码并留痕，但不计发任何奖励' },
+  { key: 'model_menu_enabled', name: '模型管理菜单', descOn: '客户端侧边栏显示「模型管理」菜单，用户可添加/管理自定义模型', descOff: '客户端侧边栏隐藏「模型管理」菜单（已有自定义模型配置保留，仅隐藏入口）' },
+];
+
+const GROWTH_FIELDS = {
+  new_user_daily_quota: 'gNewUserQuota',
+  register_gift_tokens: 'gRegisterGift',
+  checkin_reward: 'gCheckinReward',
+  checkin_streak_bonus: 'gStreakBonus',
+  checkin_streak_cycle: 'gStreakCycle',
+  invite_daily_cap: 'gInviteCap',
+  invite_reward_inviter: 'gInviteInviter',
+  invite_reward_invitee: 'gInviteInvitee',
+};
+
+async function loadGrowth() {
+  try {
+    const d = await api('/admin/growth');
+    growthSettings = d.settings;
+    growthDefaults = d.defaults || {};
+    const smtp = document.getElementById('smtpState');
+    smtp.innerHTML = d.smtp_configured
+      ? '<span class="badge badge-active">SMTP 已配置</span>'
+      : '<span class="badge badge-banned">SMTP 未配置，无法发验证码</span>';
+    renderSmtpDot(!!d.smtp_configured);
+    renderSwitches();
+    for (const [k, id] of Object.entries(GROWTH_FIELDS)) {
+      const el = document.getElementById(id);
+      if (el) el.value = d.settings[k];
+    }
+    document.getElementById('growthMsg').classList.remove('show');
+  } catch (e) { if (e.message !== 'unauthorized') toast('增长配置加载失败：' + e.message, 'err'); }
+}
+
+function renderSwitches() {
+  const wrap = document.getElementById('switchList');
+  wrap.innerHTML = '';
+  SWITCH_DEFS.forEach(def => {
+    const on = growthSettings ? !!growthSettings[def.key] : false;
+    const row = document.createElement('div');
+    row.className = 'switch-row';
+    row.innerHTML = `
+      <div class="min-w-0">
+        <div class="text-sm text-slate-200">${def.name}<span class="switch-state ${on ? 'badge-active' : 'badge-off'}" data-state="${def.key}">${on ? '已开启' : '已关闭'}</span></div>
+        <div class="text-xs text-slate-500 mt-1 leading-relaxed" data-desc="${def.key}">${on ? def.descOn : def.descOff}</div>
+      </div>
+      <button class="toggle" role="switch" data-key="${def.key}" data-on="${on ? '1' : ''}" ${growthSettings ? '' : 'disabled'} onclick="toggleGrowthSwitch('${def.key}')" aria-label="${def.name}开关"><span class="toggle-dot"></span></button>`;
+    wrap.appendChild(row);
+  });
+}
+
+async function toggleGrowthSwitch(key) {
+  if (!growthSettings) return;
+  const def = SWITCH_DEFS.find(d => d.key === key);
+  const next = !growthSettings[key];
+  // 关闭类操作二次确认，避免误触
+  if (!next) {
+    const ok = await uiConfirm(`关闭「${def.name}」`, def.descOff + '\n\n确认关闭？', true);
+    if (!ok) return;
+  }
+  const btn = document.querySelector(`.toggle[data-key="${key}"]`);
+  if (btn) btn.disabled = true;
+  try {
+    const d = await api('/admin/growth', { method: 'PUT', body: JSON.stringify({ [key]: next }) });
+    growthSettings = d.settings;
+    renderSwitches();
+    toast(`「${def.name}」已${next ? '开启' : '关闭'}，即时生效`, 'ok');
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    toast(e.message, 'err');
+  }
+}
+
+async function saveGrowth() {
+  const num = id => parseInt(document.getElementById(id).value, 10);
+  const body = {};
+  for (const [k, id] of Object.entries(GROWTH_FIELDS)) body[k] = num(id);
+  if (Object.values(body).some(v => isNaN(v) || v < 0)) { inlineMsg('growthMsg', '请填入合法的非负整数', false); return; }
+  if (body.checkin_streak_cycle < 1) { inlineMsg('growthMsg', '连签加成周期至少为 1 天', false); return; }
+  if (body.new_user_daily_quota < 1) { inlineMsg('growthMsg', '新用户每日基础额度至少为 1', false); return; }
+  try {
+    const d = await api('/admin/growth', { method: 'PUT', body: JSON.stringify(body) });
+    growthSettings = d.settings;
+    inlineMsg('growthMsg', '奖励数值已保存，即时生效', true);
+    document.getElementById('growthSavedAt').textContent = '上次保存：' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  } catch (e) { inlineMsg('growthMsg', e.message, false); }
+}
+
+async function resetGrowthDefaults() {
+  const ok = await uiConfirm('恢复默认数值', '将所有奖励数值恢复为系统默认值（不影响功能开关）：\n' +
+    Object.entries(GROWTH_FIELDS).filter(([k]) => k in (growthDefaults || {})).map(([k, id]) => `${k} → ${growthDefaults[k]}`).join('\n'), true);
+  if (!ok) return;
+  try {
+    const d = await api('/admin/growth', { method: 'PUT', body: JSON.stringify(Object.fromEntries(Object.keys(GROWTH_FIELDS).map(k => [k, growthDefaults[k]]))) });
+    growthSettings = d.settings;
+    for (const [k, id] of Object.entries(GROWTH_FIELDS)) document.getElementById(id).value = d.settings[k];
+    inlineMsg('growthMsg', '已恢复默认数值', true);
+  } catch (e) { inlineMsg('growthMsg', e.message, false); }
+}
+
+async function adjustUserBonus(userId, account, current) {
+  const input = await uiPrompt(
+    `调整 ${account} 的奖励池余额`,
+    `tokens，支持 500k / 2m 简写。\n当前余额：${current.toLocaleString()}\n输入正数增加、负数扣减（如 -50000），调整后不低于 0。`,
+    { placeholder: '如 50000 或 -50000' }
+  );
+  if (input === null) return;
+  const s = String(input).trim().toLowerCase().replace(/[, ]/g, '');
+  const neg = s.startsWith('-');
+  const v = parseQuotaInput(neg ? s.slice(1) : s);
+  if (v === null) { toast('请输入合法整数（可带负号，支持 500k / 2m 简写）', 'err'); return; }
+  const delta = neg ? -v : v;
+  if (!delta) return;
+  try {
+    const d = await api(`/admin/users/${userId}/bonus`, { method: 'PUT', body: JSON.stringify({ delta }) });
+    toast(`${account} 奖励池${delta > 0 ? '增加' : '扣减'} ${formatTokens(Math.abs(delta))}，余额 ${formatTokens(d.bonus_tokens ?? '-')}`, 'ok');
+    await loadUsers();
+  } catch (e) { toast(e.message, 'err'); }
+}
 </script>
 </body>
 </html>

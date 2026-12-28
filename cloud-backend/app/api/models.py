@@ -164,17 +164,19 @@ async def cloud_chat(body: CloudChatRequest, user=Depends(get_current_user), db:
             payload["tool_choice"] = body.tool_choice
 
     # ── 配额预留：输入估算 + max_tokens，请求期间占用，结束后按实际用量结转 ──
-    # 生效额度：个人额度覆盖 > 整体默认额度（管理后台可调）> 环境变量默认
+    # 生效额度：个人额度覆盖 > 整体默认额度（管理后台可调）> 环境变量默认；
+    # 日额度不足时自动改扣奖励池（签到/邀请所得，永久余额）
     reserved, est_input = quota.estimate_request_tokens(body.messages, body.tools, body.max_tokens)
     day = quota.today_str()
     cap = quota.effective_quota(db, user.id)
-    ok, used = quota.reserve_tokens(db, user.id, reserved, day, cap)
+    ok, used, bucket = quota.reserve_tokens(db, user.id, reserved, day, cap)
     if not ok:
+        bonus_balance = int(user.bonus_tokens or 0)
         raise HTTPException(
             status_code=429,
             detail=(
-                f"今日云端模型配额不足（已用 {used} / {cap} tokens），"
-                "请减小请求规模（降低 max_tokens）、联系管理员提升额度或明天再试"
+                f"今日额度与奖励池均不足（日额度已用 {used} / {cap}，奖励池余额 {bonus_balance} tokens）。"
+                "可每日签到、邀请好友注册获取奖励额度，或减小请求规模（降低 max_tokens）、明天再试"
             ),
         )
     # 配额准入成功后同步记录按来源的用量明细（仅统计展示用）
@@ -316,7 +318,7 @@ async def cloud_chat(body: CloudChatRequest, user=Depends(get_current_user), db:
                 actual = settled_actual
                 if actual is None:
                     actual = actual_usage if actual_usage is not None else est_input + (output_chars + 1) // 2
-                quota.reconcile_tokens(user_id, day, reserved, actual)
+                quota.reconcile_tokens(user_id, day, reserved, actual, bucket)
                 quota.reconcile_source_tokens(user_id, day, source, reserved, actual)
 
         return StreamingResponse(
@@ -337,13 +339,13 @@ async def cloud_chat(body: CloudChatRequest, user=Depends(get_current_user), db:
             })
     except httpx.HTTPError as e:
         # 连接失败不扣配额
-        quota.reconcile_tokens(user.id, day, reserved, 0)
+        quota.reconcile_tokens(user.id, day, reserved, 0, bucket)
         quota.reconcile_source_tokens(user.id, day, source, reserved, 0)
         raise HTTPException(status_code=502, detail=f"上游模型连接失败：{str(e)[:200]}")
 
     if resp.status_code != 200:
         # 上游报错不扣配额
-        quota.reconcile_tokens(user.id, day, reserved, 0)
+        quota.reconcile_tokens(user.id, day, reserved, 0, bucket)
         quota.reconcile_source_tokens(user.id, day, source, reserved, 0)
         raise HTTPException(status_code=resp.status_code, detail=resp.text[:500])
 
@@ -353,7 +355,7 @@ async def cloud_chat(body: CloudChatRequest, user=Depends(get_current_user), db:
         actual = int(usage["total_tokens"])
     else:
         actual = quota.fallback_actual_tokens(data, est_input)
-    quota.reconcile_tokens(user.id, day, reserved, actual)
+    quota.reconcile_tokens(user.id, day, reserved, actual, bucket)
     quota.reconcile_source_tokens(user.id, day, source, reserved, actual)
     return data
 

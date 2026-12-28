@@ -24,6 +24,144 @@ class ChangePasswordBody(BaseModel):
     new_password: str = Field(min_length=6, max_length=128)
 
 
+class SendCodeBody(BaseModel):
+    email: str = Field(min_length=8, max_length=64)
+
+
+class RegisterBody(BaseModel):
+    email: str = Field(min_length=8, max_length=64)
+    code: str = Field(min_length=6, max_length=6)
+    password: str = Field(min_length=6, max_length=128)
+    invite_code: str | None = None
+    consent_version: str | None = None
+
+
+@router.post("/send-code")
+async def send_code(body: SendCodeBody) -> dict:
+    """代理：向云端申请注册验证码（仅 QQ 邮箱，云端限频）。"""
+    try:
+        async with httpx.AsyncClient(timeout=25) as client:
+            resp = await client.post(
+                f"{CLOUD_SERVER_URL}/auth/send-code",
+                json={"email": body.email},
+                headers=device_headers(),
+            )
+    except httpx.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"无法连接云端：{e}")
+    if resp.status_code != 200:
+        try:
+            detail = resp.json().get("detail") or "验证码发送失败"
+        except Exception:
+            detail = "验证码发送失败"
+        raise HTTPException(status_code=resp.status_code, detail=detail)
+    return resp.json()
+
+
+@router.post("/register")
+async def register(body: RegisterBody) -> dict:
+    """自助注册（注册成功即登录，会话由 cloud_auth 接管）。"""
+    try:
+        return await cloud_auth.register(
+            body.email, body.code, body.password, body.invite_code, body.consent_version
+        )
+    except CloudAuthError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.message)
+
+
+class ResetPasswordBody(BaseModel):
+    email: str = Field(min_length=8, max_length=64)
+    code: str = Field(min_length=6, max_length=6)
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+async def _post_public(path: str, payload: dict, fail_detail: str) -> dict:
+    """无需登录态的云端 POST 代理（发码/找回等），透传云端状态码与 detail。"""
+    try:
+        async with httpx.AsyncClient(timeout=25) as client:
+            resp = await client.post(f"{CLOUD_SERVER_URL}{path}", json=payload, headers=device_headers())
+    except httpx.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"无法连接云端：{e}")
+    if resp.status_code != 200:
+        try:
+            detail = resp.json().get("detail") or fail_detail
+        except Exception:
+            detail = fail_detail
+        raise HTTPException(status_code=resp.status_code, detail=detail)
+    return resp.json()
+
+
+@router.post("/forgot-code")
+async def forgot_code(body: SendCodeBody) -> dict:
+    """代理：忘记密码，向已注册 QQ 邮箱发送重置验证码。"""
+    return await _post_public("/auth/forgot-code", {"email": body.email}, "验证码发送失败")
+
+
+@router.post("/reset-password")
+async def reset_password(body: ResetPasswordBody) -> dict:
+    """代理：用邮箱验证码重置密码（成功后旧登录态全部失效，需重新登录）。"""
+    return await _post_public(
+        "/auth/reset-password",
+        {"email": body.email, "code": body.code, "new_password": body.new_password},
+        "密码重置失败",
+    )
+
+
+async def _cloud_get(path: str) -> dict:
+    token = cloud_auth.current_token()
+    if not token:
+        raise HTTPException(status_code=401, detail="未登录")
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(
+                f"{CLOUD_SERVER_URL}{path}",
+                headers={"Authorization": f"Bearer {token}", **device_headers()},
+            )
+    except httpx.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"无法连接云端：{e}")
+    if resp.status_code != 200:
+        try:
+            detail = resp.json().get("detail") or "请求失败"
+        except Exception:
+            detail = "请求失败"
+        raise HTTPException(status_code=resp.status_code, detail=detail)
+    return resp.json()
+
+
+@router.get("/checkin")
+async def checkin_status() -> dict:
+    """代理：签到状态（今日是否已签、连签天数、奖励池余额）。"""
+    return await _cloud_get("/auth/checkin")
+
+
+@router.post("/checkin")
+async def checkin() -> dict:
+    """代理：每日签到，奖励进永久奖励池。"""
+    token = cloud_auth.current_token()
+    if not token:
+        raise HTTPException(status_code=401, detail="未登录")
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.post(
+                f"{CLOUD_SERVER_URL}/auth/checkin",
+                headers={"Authorization": f"Bearer {token}", **device_headers()},
+            )
+    except httpx.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"无法连接云端：{e}")
+    if resp.status_code != 200:
+        try:
+            detail = resp.json().get("detail") or "签到失败"
+        except Exception:
+            detail = "签到失败"
+        raise HTTPException(status_code=resp.status_code, detail=detail)
+    return resp.json()
+
+
+@router.get("/invite")
+async def invite_info() -> dict:
+    """代理：我的邀请码与邀请战绩。"""
+    return await _cloud_get("/auth/invite")
+
+
 @router.post("/login")
 async def login(body: LoginBody) -> dict:
     try:

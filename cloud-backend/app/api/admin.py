@@ -1,15 +1,26 @@
-"""管理后台 API：用户列表 / 创建 / 封禁 / 解封 / 改密 / token 额度调整。"""
+"""管理后台 API：用户列表 / 创建 / 封禁 / 解封 / 改密 / token 额度调整 / 增长体系配置。"""
 from __future__ import annotations
 
+import datetime as dt
+
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..core import quota
+from ..core import growth, mailer, quota
 from ..core.config import DAILY_TOKEN_QUOTA
-from ..core.deps import get_admin_user, get_db
+from ..core.deps import get_admin_user, get_db, utcnow
 from ..core.security import hash_password
-from ..db.models import User, UserUsage
-from ..schemas.auth import BanRequest, CreateUserRequest, QuotaUpdateRequest, UpdateUserRequest, UserOut
+from ..db.models import InviteLog, User, UserUsage
+from ..schemas.auth import (
+    BanRequest,
+    BonusUpdateRequest,
+    CreateUserRequest,
+    GrowthSettingsRequest,
+    QuotaUpdateRequest,
+    UpdateUserRequest,
+    UserOut,
+)
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(get_admin_user)])
 
@@ -35,12 +46,23 @@ def list_users(
         .limit(page_size)
         .all()
     )
-    return {
-        "total": total,
-        "page": page,
-        "page_size": page_size,
-        "items": [UserOut.model_validate(u, from_attributes=True) for u in items],
-    }
+    # 每个用户的邀请注册人数（含未计奖）
+    ids = [u.id for u in items]
+    invite_counts: dict[int, int] = {}
+    if ids:
+        rows = (
+            db.query(InviteLog.inviter_id, func.count(InviteLog.id))
+            .filter(InviteLog.inviter_id.in_(ids))
+            .group_by(InviteLog.inviter_id)
+            .all()
+        )
+        invite_counts = {uid: int(n) for uid, n in rows}
+    result = []
+    for u in items:
+        data = UserOut.model_validate(u, from_attributes=True).model_dump()
+        data["invited_count"] = invite_counts.get(u.id, 0)
+        result.append(data)
+    return {"total": total, "page": page, "page_size": page_size, "items": result}
 
 
 @router.post("/users", response_model=UserOut)
@@ -160,22 +182,62 @@ def update_user_quota(user_id: int, body: QuotaUpdateRequest, db: Session = Depe
     return UserOut.model_validate(user, from_attributes=True)
 
 
+@router.put("/users/{user_id}/bonus", response_model=UserOut)
+def update_user_bonus(user_id: int, body: BonusUpdateRequest, db: Session = Depends(get_db)):
+    """调整用户奖励池余额：delta 可正可负，调整后不低于 0，即时生效。"""
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=404, detail="用户不存在")
+    user.bonus_tokens = max(0, int(user.bonus_tokens or 0) + body.delta)
+    db.commit()
+    db.refresh(user)
+    return UserOut.model_validate(user, from_attributes=True)
+
+
+@router.get("/growth", response_model=dict)
+def get_growth_settings(db: Session = Depends(get_db)):
+    """增长体系配置：注册开关、注册赠送、签到/邀请奖励与 SMTP 配置状态。"""
+    return {
+        "settings": growth.all_settings(db),
+        "smtp_configured": mailer.smtp_configured(),
+        "defaults": growth.DEFAULTS,
+    }
+
+
+@router.put("/growth", response_model=dict)
+def update_growth_settings(body: GrowthSettingsRequest, db: Session = Depends(get_db)):
+    """更新增长体系配置（只更新传入字段，即时生效）。"""
+    payload = body.model_dump(exclude_unset=True)
+    settings = growth.update_settings(db, payload)
+    return {"settings": settings, "smtp_configured": mailer.smtp_configured()}
+
+
 @router.get("/stats", response_model=dict)
 def stats(db: Session = Depends(get_db)):
-    import datetime as dt
     from sqlalchemy import func
     total = db.query(User).count()
     banned = db.query(User).filter(User.status == "banned").count()
-    today = dt.datetime.utcnow().strftime("%Y-%m-%d")
+    today = quota.today_str()
     today_usage = db.query(func.sum(UserUsage.tokens), func.sum(UserUsage.requests)).filter(UserUsage.day == today).first()
     total_usage = db.query(func.sum(UserUsage.tokens), func.sum(UserUsage.requests)).first()
+    # 近 24h 活跃（最近一次心跳在 24h 内）
+    since = utcnow() - dt.timedelta(hours=24)
+    active_24h = db.query(User).filter(User.last_heartbeat_at >= since).count()
+    # 奖励池：当前所有人余额之和 / 累计已消耗
+    bonus_pool = db.query(func.sum(User.bonus_tokens)).scalar() or 0
+    bonus_used = db.query(func.sum(UserUsage.bonus_tokens)).scalar() or 0
     return {
         "total_users": total,
         "banned_users": banned,
+        "active_24h": active_24h,
         "today_tokens": today_usage[0] or 0,
         "today_requests": today_usage[1] or 0,
         "total_tokens": total_usage[0] or 0,
         "total_requests": total_usage[1] or 0,
+        "bonus_pool_total": int(bonus_pool),
+        "bonus_used_total": int(bonus_used),
+        "growth_flags": growth.growth_flags(db),
+        "smtp_configured": mailer.smtp_configured(),
     }
 
 
@@ -187,10 +249,9 @@ def list_usage(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
 ):
-    import datetime as dt
     from sqlalchemy import func
     if not day:
-        day = dt.datetime.utcnow().strftime("%Y-%m-%d")
+        day = quota.today_str()
     q = db.query(UserUsage).filter(UserUsage.day == day)
     if user_id is not None:
         q = q.filter(UserUsage.user_id == user_id)
@@ -211,5 +272,8 @@ def list_usage(
             # 当日生效额度：个人覆盖优先，否则跟随整体默认
             "quota": override or global_quota,
             "quota_override": override,
+            # 当日奖励池消耗 / 当前奖励池余额
+            "bonus_used": int(u.bonus_tokens or 0),
+            "bonus_balance": int(user.bonus_tokens or 0) if user else 0,
         })
     return {"total": total, "page": page, "page_size": page_size, "items": result}

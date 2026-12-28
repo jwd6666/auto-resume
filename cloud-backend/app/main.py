@@ -14,6 +14,7 @@ from .api.admin import router as admin_router
 from .api.auth import router as auth_router
 from .api.models import admin_router as model_admin_router, client_router as model_client_router
 from .api.releases import admin_router as release_admin_router, client_router as release_client_router
+from .api.releases import public_router as release_public_router
 from .db.database import init_db
 
 
@@ -40,6 +41,7 @@ app.include_router(model_admin_router)
 app.include_router(model_client_router)
 app.include_router(release_admin_router)
 app.include_router(release_client_router)
+app.include_router(release_public_router)
 
 
 @app.get("/health")

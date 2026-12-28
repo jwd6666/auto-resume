@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -40,15 +41,36 @@ BOSS_CHAT_URL = "https://www.zhipin.com/web/geek/chat"
 ZHILIAN_HOME = "https://www.zhaopin.com/"
 ZHILIAN_SOU_URL = "https://www.zhaopin.com/sou/"
 
-# 云端管控服务器地址：开发环境 → 本地；生产环境（Electron 打包注入） → 云端
-# 环境变量优先，未设置时根据是否由 sidecar 注入 API_TOKEN 判断环境
+# 云端管控服务器地址解析优先级：
+# 1. 环境变量 AUTORESUME_CLOUD_URL（最高优先，打包/开发均可覆盖）
+# 2. 开发模式（无 AUTORESUME_API_TOKEN）→ 本地开发用云端服务 127.0.0.1:8000
+# 3. 打包形态 → 构建期固化的 electron/cloud-config.json，兜底正式云端
+_project_root = BASE_DIR.parent
+
+
+def _read_cloud_config_url() -> str | None:
+    for rel in ("electron/cloud-config.json", "cloud-config.json"):
+        cfg_path = _project_root / rel
+        try:
+            if cfg_path.exists():
+                cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+                url = (cfg.get("cloudUrl") or "").strip()
+                if url:
+                    return url
+        except (OSError, ValueError, AttributeError):
+            pass
+    return None
+
+
 _api_token = os.environ.get("AUTORESUME_API_TOKEN", "")
-if os.environ.get("AUTORESUME_CLOUD_URL"):
-    CLOUD_SERVER_URL = os.environ["AUTORESUME_CLOUD_URL"]
-elif _api_token:
-    CLOUD_SERVER_URL = "https://agentht.jwdo.top"
-else:
+_env_cloud_url = os.environ.get("AUTORESUME_CLOUD_URL")
+if _env_cloud_url:
+    CLOUD_SERVER_URL = _env_cloud_url
+elif not _api_token:
+    # 开发模式：uvicorn 手动启动（无令牌注入），一律走本地云端服务
     CLOUD_SERVER_URL = "http://127.0.0.1:8000"
+else:
+    CLOUD_SERVER_URL = _read_cloud_config_url() or "https://agentht.jwdo.top"
 
 # 本地 sidecar 访问令牌：Electron 主进程每次启动随机生成并经环境变量注入。
 # 为空表示开发模式（uvicorn 手动启动），此时跳过令牌校验。

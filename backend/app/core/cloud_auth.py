@@ -93,7 +93,42 @@ class CloudAuth:
 
             if resp.status_code == 200:
                 data = resp.json()
-                self._apply_login(data["token"], data["user"])
+                self._apply_login(data["token"], self._merge_flags(data.get("user"), data.get("flags")))
+                self._start_heartbeat()
+                return self.snapshot()
+
+            detail = self._error_detail(resp)
+            raise CloudAuthError(detail, resp.status_code)
+
+    async def register(
+        self,
+        email: str,
+        code: str,
+        password: str,
+        invite_code: str | None = None,
+        consent_version: str | None = None,
+    ) -> dict[str, Any]:
+        """自助注册：云端注册成功即返回 token，本地直接采纳会话（注册即登录）。"""
+        async with self._lock:
+            try:
+                async with httpx.AsyncClient(timeout=20) as client:
+                    resp = await client.post(
+                        f"{CLOUD_SERVER_URL}/auth/register",
+                        json={
+                            "email": email,
+                            "code": code,
+                            "password": password,
+                            "invite_code": invite_code or None,
+                            "consent_version": consent_version,
+                        },
+                        headers=device_headers(),
+                    )
+            except httpx.HTTPError as e:
+                raise CloudAuthError(f"无法连接服务器：{e}", 502)
+
+            if resp.status_code == 200:
+                data = resp.json()
+                self._apply_login(data["token"], self._merge_flags(data.get("user"), data.get("flags")))
                 self._start_heartbeat()
                 return self.snapshot()
 
@@ -147,6 +182,7 @@ class CloudAuth:
 
         if resp.status_code == 200:
             await self._refresh_user_info()
+            self._apply_flags(self._response_flags(resp))
             self.status = STATUS_ACTIVE
             self._last_heartbeat_ok = dt.datetime.utcnow()
             self._persist_session()
@@ -214,6 +250,8 @@ class CloudAuth:
 
         if resp.status_code == 200:
             self._last_heartbeat_ok = dt.datetime.utcnow()
+            # 心跳顺带同步云端功能开关（如模型管理菜单显隐），后台改开关后客户端 1 分钟内生效
+            self._apply_flags(self._response_flags(resp))
         elif resp.status_code == 403:
             self.status = STATUS_BANNED
             self.ban_reason = self._error_detail(resp)
@@ -224,6 +262,27 @@ class CloudAuth:
             logger.warning("会话已失效，要求重新登录：%s", self.notice)
 
     # ---------- 内部工具 ----------
+
+    @staticmethod
+    def _response_flags(resp: httpx.Response) -> dict[str, bool] | None:
+        """从云端登录/心跳响应中取出功能开关；缺失或格式异常返回 None。"""
+        try:
+            flags = resp.json().get("flags")
+        except ValueError:
+            return None
+        if not isinstance(flags, dict):
+            return None
+        return {str(k): bool(v) for k, v in flags.items()}
+
+    def _merge_flags(self, user: Any, flags: dict[str, bool] | None) -> Any:
+        """登录/注册返回的 user 信息合并功能开关后存入 user_info。"""
+        if isinstance(user, dict) and flags:
+            return {**user, "flags": flags}
+        return user
+
+    def _apply_flags(self, flags: dict[str, bool] | None) -> None:
+        if flags and isinstance(self.user_info, dict):
+            self.user_info = {**self.user_info, "flags": flags}
 
     def _auth_headers(self) -> dict[str, str]:
         if not self._token:
