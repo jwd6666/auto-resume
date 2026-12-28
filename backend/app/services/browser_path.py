@@ -78,8 +78,10 @@ def _is_frozen() -> bool:
 def bundled_root() -> Path:
     """内置浏览器目录。
 
-    - 打包后：resources/backend/browsers（backend.exe 与 browsers 同级）
-    - 开发期：backend/browsers
+    查找顺序：
+    1. 环境变量 AUTORESUME_BUNDLED_CHROME_DIR（Electron 主进程注入：轻量包会指向用户数据目录）
+    2. 打包后 exe 同级的 resources/backend/browsers（内置完整包）
+    3. 开发期 backend/browsers
     """
     env = os.environ.get("AUTORESUME_BUNDLED_CHROME_DIR")
     if env:

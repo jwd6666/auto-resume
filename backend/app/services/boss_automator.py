@@ -104,6 +104,66 @@ def _matches_blacklist(text: str, blacklist: List[str]) -> bool:
     return any(kw.lower() in text for kw in blacklist if kw.strip())
 
 
+# ── 详情页二次过滤：不活跃 HR / 期望最低薪资 ──
+
+# BOSS 的 activeTimeDesc 取值：在线 / 刚刚活跃 / 今日活跃 / 本周活跃 / 本月活跃 /
+# X月内活跃 / 半年内活跃 / X年前活跃 …… 命中「年」「半年」即视为基本不看消息的 HR
+DEFAULT_DEAD_HR_KEYWORDS = ("年", "半年")
+
+
+def is_dead_hr_text(active_text: Optional[str], custom_keywords: Optional[List[str]] = None) -> bool:
+    """按 HR 活跃度文案判断是否不活跃。
+
+    - 读不到文案（页面改版/接口未返回）→ 返回 False，宁可不过滤也不误杀；
+    - 自定义关键词非空时只用自定义列表，否则用 DEFAULT_DEAD_HR_KEYWORDS；
+    - 「在线」「刚刚活跃」等活跃态永不命中默认列表。
+    """
+    t = (active_text or "").replace(" ", "").strip()
+    if not t:
+        return False
+    kws = [k for k in (custom_keywords or []) if k and k.strip()]
+    if not kws:
+        kws = list(DEFAULT_DEAD_HR_KEYWORDS)
+    return any(k.replace(" ", "") in t for k in kws)
+
+
+def salary_min_k(salary_desc: Optional[str]) -> Optional[float]:
+    """把 BOSS salaryDesc 解析成月薪下限（单位 K）。
+
+    支持：
+      "15-25K"        → 15
+      "15-25K·13薪"   → 15
+      "1.5-2万"       → 15（万→K 需 ×10）
+      "1-1.5万·13薪"  → 10
+      "200-300元/天"  → 200×22/1000 = 4.4（按 22 个工作日折算月薪）
+      "30-50元/时"    → 30×8×22/1000 = 5.28（按 每天 8 小时、每月 22 天折算）
+      "面议" / ""     → None（不做判断）
+    解析不出数字也返回 None，调用方据此决定「不过滤」而不是误杀。
+    """
+    import re
+    s = (salary_desc or "").replace(" ", "")
+    if not s:
+        return None
+    m = re.match(r"^(\d+(?:\.\d+)?)(?:-(\d+(?:\.\d+)?))?(K|k|万|元/天|元/时|元/小时|元/日)?", s)
+    if not m:
+        return None
+    try:
+        low = float(m.group(1))
+    except ValueError:
+        return None
+    unit = (m.group(3) or "").lower()
+    if unit in ("k",):
+        return low
+    if unit == "万":
+        return low * 10
+    if unit in ("元/天", "元/日"):
+        return low * 22 / 1000
+    if unit in ("元/时", "元/小时"):
+        return low * 8 * 22 / 1000
+    # 无单位：纯数字区间无法判断单位（可能是 K 也可能是元），不参与过滤
+    return None
+
+
 class BossAutomator(BasePlatformAutomator):
     """单个 BOSS 任务执行体。一次实例服务一个 task_id。"""
 
@@ -126,6 +186,7 @@ class BossAutomator(BasePlatformAutomator):
         ai_config: Optional[AIConfig] = None,
         greet_image: Optional[str] = None,
         resume_name: Optional[str] = None,
+        profile_key: Optional[str] = None,
     ) -> None:
         super().__init__(
             task_id=task_id,
@@ -141,6 +202,7 @@ class BossAutomator(BasePlatformAutomator):
             ai_config=ai_config,
             greet_image=greet_image,
             resume_name=resume_name,
+            profile_key=profile_key,
         )
 
         # 招呼语（AI 或默认）发送成功后自动追加发送的固定图片（存 greet_images 目录，只记文件名）
@@ -171,12 +233,36 @@ class BossAutomator(BasePlatformAutomator):
 
     # ---------------- 平台契约 ----------------
     async def _is_logged_in(self) -> bool:
-        """快速探测：当前页面是否已是登录态。"""
+        """快速探测：当前页面是否已是登录态。
+
+        必须做可见性判定 + 登录入口优先裁决：BOSS 未登录首页也渲染
+        .nav-figure 等头像占位节点，只查「节点存在」会把未登录误判成
+        已登录，导致登录窗口刚打开就被关闭（用户以为程序闪退）。
+        """
         page = self._page
         if not page: return False
         try:
-            el = await page.query_selector(".user-nav .figure, .nav-figure, [ka='header-username']")
-            return el is not None
+            probe = await page.evaluate(
+                """() => {
+                  const vis = (el) => {
+                    if (!el) return false;
+                    const s = getComputedStyle(el);
+                    const r = el.getBoundingClientRect();
+                    return s.display !== 'none' && s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+                  };
+                  const loginEntry = Array.from(document.querySelectorAll('a, button, span'))
+                    .some(el => {
+                      if (!vis(el) || el.children.length > 1) return false;
+                      const t = (el.innerText || '').trim();
+                      return t === '登录' || t === '登录/注册' || t === '立即登录' || t === '请登录';
+                    });
+                  const userEl = document.querySelector('.user-nav .figure, [ka="header-username"]');
+                  return { loginEntry, hasUser: !!(userEl && vis(userEl)) };
+                }"""
+            )
+            if probe.get("loginEntry"):
+                return False
+            return bool(probe.get("hasUser"))
         except Exception:
             return False
 
@@ -398,7 +484,7 @@ class BossAutomator(BasePlatformAutomator):
             await self._log("INFO", f"[跳过-已沟通] {title} @ {company}")
             return False
 
-        if storage.has_greeted_today(self.task_id, key):
+        if self._already_done_today(key):
             await self._log("INFO", f"[跳过-本地已记录] {title} @ {company}")
             return False
 
@@ -422,6 +508,7 @@ class BossAutomator(BasePlatformAutomator):
                 datetime.now().isoformat(timespec="seconds"),
                 sub_index=self._sub_index,
                 jd_text=jd_text_saved or "",
+                platform=self.PLATFORM,
             )
             await self._log("SUCCESS", f"[已招呼] {title} @ {company}")
         return ok
@@ -435,6 +522,16 @@ class BossAutomator(BasePlatformAutomator):
         href = card.get("href", "")
 
         # 1. 用 href 重新定位左侧卡片并点击（比 idx 抗 DOM 变动）
+        #    同时监听详情接口 /wapi/zpgeek/job/detail.json：点击卡片时页面会请求一次，
+        #    响应里的 zpData 含结构化的薪资(jobInfo.salaryDesc)与 HR 活跃度(bossInfo.activeTimeDesc)。
+        #    列表卡片上的薪资是 BOSS 加密字体（PUA 字符）读不出来，所以这两个过滤只能靠详情接口。
+        captured: dict = {}
+
+        def _on_detail_response(resp) -> None:
+            if "resp" not in captured and "/wapi/zpgeek/job/detail.json" in resp.url:
+                captured["resp"] = resp
+
+        page.on("response", _on_detail_response)
         try:
             await self._log("INFO", f"[查看详情] {title}")
             clicked = await page.evaluate(
@@ -454,13 +551,23 @@ class BossAutomator(BasePlatformAutomator):
             if not clicked:
                 await self._log("WARN", f"未在 DOM 中找到岗位链接：{href}")
                 return False, ""
+            # 2. 等右侧详情加载（默认 5 秒，模拟真人浏览，可配置）；接口响应通常在这段时间内到达
+            await asyncio.sleep(self.click_delay_seconds)
         except Exception as e:
             await self._log("WARN", f"点击卡片失败：{e}")
             return False, ""
+        finally:
+            page.off("response", _on_detail_response)
 
-        # 2. 等右侧详情加载（默认 5 秒，模拟真人浏览，可配置）
-        await asyncio.sleep(self.click_delay_seconds)
         if self._stop_event.is_set(): return False, ""
+
+        # 2.4 详情页二次过滤：不活跃 HR / 期望最低薪资（任一启用才解析，节省开销）
+        detail_meta = await self._read_detail_meta(page, captured.get("resp"))
+        if self.filter.filter_dead_hr or self.filter.min_salary_k is not None:
+            skip_reason = await self._detail_filter_reason(detail_meta)
+            if skip_reason:
+                await self._log("INFO", f"[跳过-{skip_reason}] {title} @ {card.get('company', '')}")
+                return False, ""
 
         # 2.5 抓取 JD 文本（始终尝试，用于招呼记录保存）
         jd_text = await self._extract_jd_text(page)
@@ -1167,6 +1274,75 @@ class BossAutomator(BasePlatformAutomator):
         if "/job" not in page.url or "/geek/chat" in page.url:
             await self._log("INFO", "[图片] 返回列表页失败，重新导航到搜索页")
             await self._navigate_search()
+
+    async def _read_detail_meta(self, page: Page, resp) -> dict:
+        """读取详情页的结构化元信息：薪资 / HR 活跃度 / 公司名 / JD。
+
+        优先级：① 点击卡片时拦截到的 detail.json 响应（最可靠）；
+                ② 右侧详情 DOM 兜底（接口改路径时仍能读到活跃度文案）。
+        读不到的字段为 None，由调用方决定是否过滤。
+        """
+        meta: dict = {"salary": None, "active": None, "brand": None, "jd": None}
+        # ① 接口响应
+        if resp is not None:
+            try:
+                data = await resp.json()
+                zp = (data or {}).get("zpData") or {}
+                job_info = zp.get("jobInfo") or {}
+                boss_info = zp.get("bossInfo") or {}
+                brand = zp.get("brandComInfo") or {}
+                meta["salary"] = job_info.get("salaryDesc") or None
+                meta["active"] = boss_info.get("activeTimeDesc") or boss_info.get("activeTime") or None
+                meta["brand"] = brand.get("brandName") or None
+                meta["jd"] = job_info.get("postDescription") or None
+            except Exception:
+                pass
+        # ② DOM 兜底（仅补缺）
+        if not meta["active"] or not meta["salary"]:
+            try:
+                dom = await page.evaluate(
+                    """() => {
+                      const root = document.querySelector('.job-detail-container, .recommend-result-job, .job-detail-box') || document;
+                      const txt = (sel) => {
+                        const n = root.querySelector(sel);
+                        return n ? (n.innerText || n.textContent || '').replace(/[\\uE000-\\uF8FF]/g, '').replace(/\\s+/g, ' ').trim() : '';
+                      };
+                      const active = txt('.job-boss-info .boss-active-time') || txt('.boss-active-time')
+                        || txt('[class*="boss-active-time"]') || txt('[class*="active-time"]');
+                      const salary = txt('.job-detail .salary') || txt('.info-primary .salary') || txt('.job-salary');
+                      return { active, salary };
+                    }"""
+                )
+                if dom:
+                    if not meta["active"] and dom.get("active"):
+                        meta["active"] = dom["active"]
+                    if not meta["salary"] and dom.get("salary"):
+                        meta["salary"] = dom["salary"]
+            except Exception:
+                pass
+        return meta
+
+    async def _detail_filter_reason(self, meta: dict) -> Optional[str]:
+        """详情页二次过滤：返回跳过原因，None 表示通过。读不到数据时不误杀，只提示一次。"""
+        f = self.filter
+        if f.filter_dead_hr:
+            if not meta.get("active"):
+                if not getattr(self, "_warned_no_active", False):
+                    self._warned_no_active = True
+                    await self._log("WARN", "未读到 HR 活跃度（接口或页面改版？），本任务后续不再按活跃度过滤")
+                return None
+            if is_dead_hr_text(meta["active"], f.dead_hr_keywords):
+                return f"HR不活跃({meta['active']})"
+        if f.min_salary_k is not None:
+            k = salary_min_k(meta.get("salary"))
+            if k is None:
+                if not getattr(self, "_warned_no_salary", False):
+                    self._warned_no_salary = True
+                    await self._log("WARN", f"未解析到岗位薪资（面议或页面改版？），该岗位不按薪资过滤：{meta.get('salary')!r}")
+                return None
+            if k < f.min_salary_k:
+                return f"薪资不达标({meta.get('salary') or str(k) + 'K'} < {f.min_salary_k}K)"
+        return None
 
     async def _extract_jd_text(self, page: Page) -> str:
         """从右侧岗位详情区域抓取 JD 文本，清理反爬干扰元素。"""

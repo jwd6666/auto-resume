@@ -11,7 +11,9 @@ from threading import Lock
 from typing import Iterable, List, Optional
 
 from ..core.config import DB_PATH
-from ..schemas.task import AIConfig, JobFilter, SubTask, TaskInfo
+from ..schemas.task import AIConfig, JobFilter, PlatformTarget, SubTask, TaskInfo
+
+_VALID_PLATFORMS = ("boss", "zhilian", "job51", "liepin")
 
 _lock = Lock()
 
@@ -81,9 +83,24 @@ def init_db() -> None:
             "ALTER TABLE tasks ADD COLUMN greet_image TEXT",
             "ALTER TABLE tasks ADD COLUMN platform TEXT NOT NULL DEFAULT 'boss'",
             "ALTER TABLE tasks ADD COLUMN resume_name TEXT",
+            "ALTER TABLE tasks ADD COLUMN platforms_json TEXT",
+            "ALTER TABLE tasks ADD COLUMN exec_mode TEXT NOT NULL DEFAULT 'parallel'",
+            "ALTER TABLE greeted_jobs ADD COLUMN platform TEXT",
         ]:
             try: c.execute(stmt)
             except sqlite3.OperationalError: pass
+        try:
+            c.execute(
+                "UPDATE greeted_jobs SET platform = COALESCE("
+                "(SELECT platform FROM tasks WHERE tasks.id = greeted_jobs.task_id), 'boss') "
+                "WHERE platform IS NULL"
+            )
+            c.execute(
+                "CREATE INDEX IF NOT EXISTS idx_greeted_platform_day "
+                "ON greeted_jobs(platform, job_key, day)"
+            )
+        except sqlite3.OperationalError:
+            pass
         # 给 greeted_jobs 加按子任务计数的索引
         try:
             c.execute(
@@ -111,8 +128,9 @@ def save_task(info: TaskInfo) -> None:
             INSERT OR REPLACE INTO tasks(
                 id, platform, name, filter_json, greetings_json,
                 interval_seconds, daily_limit, click_delay_seconds,
-                sub_tasks_json, ai_config_json, greet_image, resume_name, created_at
-            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                sub_tasks_json, ai_config_json, greet_image, resume_name, created_at,
+                platforms_json, exec_mode
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 info.id, getattr(info, "platform", "boss"), info.name,
@@ -124,6 +142,8 @@ def save_task(info: TaskInfo) -> None:
                 info.greet_image,
                 info.resume_name,
                 info.created_at,
+                json.dumps([p.model_dump() for p in info.platforms], ensure_ascii=False) if info.platforms else None,
+                info.exec_mode or "parallel",
             ),
         )
 
@@ -183,8 +203,23 @@ def _row_to_task(row: sqlite3.Row) -> TaskInfo:
 
     # platform 容错：老库无该列 / 脏数据 一律回退 boss
     _platform = (row["platform"] if "platform" in keys else None) or "boss"
-    if _platform not in ("boss", "zhilian"):
+    if _platform not in _VALID_PLATFORMS:
         _platform = "boss"
+
+    targets: List[PlatformTarget] = []
+    if "platforms_json" in keys and row["platforms_json"]:
+        try:
+            raw_targets = json.loads(row["platforms_json"])
+            if isinstance(raw_targets, list):
+                targets = [PlatformTarget(**item) for item in raw_targets if isinstance(item, dict)]
+        except Exception:
+            targets = []
+    if targets:
+        # 多平台计划：以第一个启用平台作为列表展示的主平台；若老列不一致以 targets 为准
+        enabled_first = next((t.platform for t in targets if t.enabled), targets[0].platform)
+        _platform = enabled_first
+
+    _exec_mode = row["exec_mode"] if ("exec_mode" in keys and row["exec_mode"] in ("parallel", "serial")) else "parallel"
 
     return TaskInfo(
         id=row["id"],
@@ -200,6 +235,8 @@ def _row_to_task(row: sqlite3.Row) -> TaskInfo:
         greet_image=row["greet_image"] if "greet_image" in keys else None,
         resume_name=(row["resume_name"] if "resume_name" in keys else None) or None,
         created_at=row["created_at"],
+        platforms=targets,
+        exec_mode=_exec_mode,
     )
 
 
@@ -214,16 +251,34 @@ def has_greeted_today(task_id: str, job_key: str) -> bool:
     return row is not None
 
 
-def mark_greeted(task_id: str, job_key: str, title: str, company: str, ts_iso: str, sub_index: int = 0, jd_text: str = "") -> None:
+def has_platform_greeted_today(platform: str, job_key: str) -> bool:
+    """该平台今日是否已在任一投递计划中投递/招呼过该岗位（跨计划防重复打扰同一 HR）。"""
+    if not platform or not job_key:
+        return False
+    today = date.today().isoformat()
+    with transaction() as c:
+        row = c.execute(
+            "SELECT 1 FROM greeted_jobs WHERE platform=? AND job_key=? AND day=?",
+            (platform, job_key, today),
+        ).fetchone()
+    return row is not None
+
+
+def mark_greeted(
+    task_id: str, job_key: str, title: str, company: str, ts_iso: str,
+    sub_index: int = 0, jd_text: str = "", platform: str = "",
+) -> None:
     """写入已招呼记录前清理薪资乱码，避免历史脏数据污染。"""
     today = date.today().isoformat()
     with transaction() as c:
         c.execute(
             """
-            INSERT OR IGNORE INTO greeted_jobs(task_id, job_key, day, greeted_at, title, company, sub_index, jd_text)
-            VALUES(?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT OR IGNORE INTO greeted_jobs(
+                task_id, job_key, day, greeted_at, title, company, sub_index, jd_text, platform
+            ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (task_id, job_key, today, ts_iso, _clean_title(title), _clean_title(company), sub_index, jd_text or ""),
+            (task_id, job_key, today, ts_iso, _clean_title(title), _clean_title(company),
+             sub_index, jd_text or "", platform or None),
         )
 
 
@@ -323,6 +378,28 @@ def mark_ai_judged(task_id: str, job_key: str, matched: bool) -> None:
         )
 
 
+def list_greeted_today_multi(task_ids: List[str], limit: int = 100) -> List[dict]:
+    """多平台计划今日全部投递记录（跨该计划各平台子执行体聚合）。"""
+    ids = [t for t in (task_ids or []) if t]
+    if not ids:
+        return []
+    today = date.today().isoformat()
+    marks = ",".join("?" * len(ids))
+    with transaction() as c:
+        rows = c.execute(
+            f"SELECT job_key, greeted_at, title, company, platform FROM greeted_jobs "
+            f"WHERE task_id IN ({marks}) AND day=? ORDER BY greeted_at DESC LIMIT ?",
+            (*ids, today, limit),
+        ).fetchall()
+    items: List[dict] = []
+    for r in rows:
+        d = dict(r)
+        d["title"] = _clean_title(d.get("title"))
+        d["company"] = _clean_title(d.get("company"))
+        items.append(d)
+    return items
+
+
 def list_greeted_recent(days: int = 3) -> List[dict]:
     """列出近 N 天所有任务的投递/招呼记录（含 jd_text 与所属平台），按时间倒序。"""
     from datetime import datetime
@@ -331,7 +408,7 @@ def list_greeted_recent(days: int = 3) -> List[dict]:
         rows = c.execute(
             """
             SELECT g.rowid, g.task_id, g.job_key, g.day, g.greeted_at, g.title, g.company, g.jd_text,
-                   COALESCE(t.platform, 'boss') AS platform
+                   COALESCE(NULLIF(g.platform, ''), t.platform, 'boss') AS platform
             FROM greeted_jobs g LEFT JOIN tasks t ON t.id = g.task_id
             WHERE g.day >= ? ORDER BY g.greeted_at DESC
             """,
@@ -344,7 +421,7 @@ def list_greeted_recent(days: int = 3) -> List[dict]:
         d["title"] = _clean_title(d.get("title"))
         d["company"] = _clean_title(d.get("company"))
         d["jd_text"] = d.get("jd_text") or ""
-        if d.get("platform") not in ("boss", "zhilian"):
+        if d.get("platform") not in _VALID_PLATFORMS:
             d["platform"] = "boss"
         items.append(d)
     return items

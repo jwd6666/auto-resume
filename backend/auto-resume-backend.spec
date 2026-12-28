@@ -43,6 +43,8 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    version='../build-assets/version_info.txt',
+    icon=['../build-assets/icon.ico'],
 )
 coll = COLLECT(
     exe,

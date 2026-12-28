@@ -29,6 +29,19 @@ from .profile_guard import prepare as prepare_profile
 
 # 智联「我的简历」页（首页右上角「我的简历」指向这里）
 ZHILIAN_RESUME_URL = "https://i.zhaopin.com/resume"
+JOB51_RESUME_URL = "https://we.51job.com/pc/myresume"
+LIEPIN_RESUME_URL = "https://c.liepin.com/resume"
+
+PLATFORM_RESUME_URLS = {
+    "zhilian": ZHILIAN_RESUME_URL,
+    "job51": JOB51_RESUME_URL,
+    "liepin": LIEPIN_RESUME_URL,
+}
+PLATFORM_RESUME_MARKERS = {
+    "zhilian": "/resume",
+    "job51": "/pc/myresume",
+    "liepin": "resume",
+}
 
 RESUME_CACHE_DIR = DATA_DIR / "resume_cache"
 RESUME_CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -104,6 +117,15 @@ _PARSE_JS = r"""
 
 def cache_path(platform: str, task_id: str) -> Path:
     return RESUME_CACHE_DIR / f"{platform}_{task_id}.json"
+
+
+def clear_cache(platform: str, task_id: str) -> None:
+    try:
+        p = cache_path(platform, task_id)
+        if p.exists():
+            p.unlink()
+    except OSError:
+        pass
 
 
 def load_cache(platform: str, task_id: str) -> Dict[str, Any]:
@@ -210,8 +232,48 @@ def _classify(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
     return items
 
 
+_GENERIC_PARSE_JS = r"""
+() => {
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const stripExt = (s) => s.replace(/\.(pdf|docx?|jpg|jpeg|png)\s*$/i, '').trim();
+  const out = [];
+  const seen = new Set();
+  const STOP = /^(上传|添加|新建|创建|上传附件|新建简历|创建简历|预览|编辑|删除|设为默认|下载|我的简历|简历管理|简历设置|附件简历管理|在线简历管理|刷新)/;
+  const push = (name, type) => {
+    name = clean(name);
+    if (!name || name.length > 80 || name.length < 2) return;
+    if (STOP.test(name)) return;
+    const k = type + '|' + name.toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push({ name, type });
+  };
+  // 1) 常见简历标题类名（51job / 猎聘个人中心）
+  for (const sel of [
+    '[class*="resume-name"]', '[class*="resumeName"]',
+    '[class*="resume-title"]', '[class*="resumeTitle"]',
+    '[class*="cv-name"]', '[class*="file-name"]', '[class*="fileName"]',
+  ]) {
+    for (const el of document.querySelectorAll(sel)) {
+      if (el.offsetParent === null) continue;
+      const t = clean(el.innerText || el.textContent || '');
+      push(stripExt(t), /\.(pdf|docx?)\s*$/i.test(t) ? 'file' : 'online');
+    }
+  }
+  // 2) 附件简历文件名（扩展名最可靠）
+  const FILE_RE = /\.(pdf|docx?)\s*$/i;
+  for (const el of document.querySelectorAll('body *')) {
+    if (el.children.length > 0 || el.offsetParent === null) continue;
+    const t = clean(el.innerText || el.textContent || '');
+    if (FILE_RE.test(t) && t.length <= 80) push(stripExt(t), 'file');
+  }
+  return { items: out, url: location.href };
+}
+"""
+
+
 async def parse_resumes_from_page(page) -> Dict[str, Any]:
-    """在当前页面解析简历列表；返回 {items, url, bodyPreview}。"""
+    """在智联简历页面解析简历列表；返回 {items, url, bodyPreview}。"""
     try:
         raw = await page.evaluate(_PARSE_JS)
     except Exception as e:  # pragma: no cover - 页面异常时由调用方兜底
@@ -224,18 +286,98 @@ async def parse_resumes_from_page(page) -> Dict[str, Any]:
     }
 
 
+async def parse_platform_resumes(page, platform: str) -> Dict[str, Any]:
+    """按平台解析简历列表：智联沿用专用解析，51job/猎聘先用专用再叠加通用兜底。"""
+    if platform == "zhilian":
+        return await parse_resumes_from_page(page)
+    items: List[Dict[str, Any]] = []
+    seen = set()
+    for js in ((_GENERIC_PARSE_JS, _PARSE_JS) if platform != "liepin" else (_GENERIC_PARSE_JS,)):
+        try:
+            raw = (await page.evaluate(js)) or {}
+        except Exception:
+            continue
+        for it in (raw.get("items") or []):
+            name = (it.get("name") or "").strip()
+            typ = it.get("type") or "online"
+            key = normalize_name(name)
+            if not key or key in seen:
+                continue
+            # 过滤明显的按钮/导航文案
+            if re.match(r"^(上传|添加|新建|创建|预览|编辑|删除|设为默认|下载)", name):
+                continue
+            seen.add(key)
+            items.append({"name": name, "type": typ})
+    items.sort(key=lambda x: 0 if x.get("type") == "file" else 1)
+    return {"items": items[:30], "url": getattr(page, "url", "")}
+
+
+async def fetch_resumes_in_context(
+    ctx, platform: str, profile_key: str, snapshot_fn=None,
+) -> Dict[str, Any]:
+    """借用自动化实例已打开的浏览器上下文（新标签页只读抓取简历列表）。"""
+    url = PLATFORM_RESUME_URLS.get(platform)
+    marker = PLATFORM_RESUME_MARKERS.get(platform, "resume")
+    if not url:
+        return {"items": [], "fetched_at": None, "source": None,
+                "hint": "该平台暂不支持抓取简历列表（BOSS 走账号默认简历）"}
+    page = await ctx.new_page()
+    try:
+        await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+        await page.wait_for_timeout(3500)
+        for _ in range(2):
+            if marker in (page.url or ""):
+                break
+            try:
+                await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+                await page.wait_for_timeout(3000)
+            except Exception:
+                break
+        cur_url = page.url or ""
+        body_text = ""
+        try:
+            body_text = (await page.evaluate("() => (document.body ? document.body.innerText : '').slice(0, 500)")) or ""
+        except Exception:
+            pass
+        if "login" in cur_url.lower() or "passport" in cur_url.lower():
+            return {"items": [], "hint": "简历页被重定向到登录页，请先重新登录该平台"}
+        if marker not in cur_url:
+            hint = f"简历页未打开（当前 {cur_url}）"
+            if snapshot_fn:
+                snap = await snapshot_fn(page, f"{platform}_resume_wrong_url")
+                if snap:
+                    hint += f"，已保存快照：{snap}"
+            return save_cache(platform, profile_key, [], "browser", hint)
+        parsed = await parse_platform_resumes(page, platform)
+        items = parsed.get("items") or []
+        hint = None if items else "简历页暂未解析到简历名称，可在投递时以「自动默认简历」运行或联系排查快照"
+        if not items and snapshot_fn:
+            snap = await snapshot_fn(page, f"{platform}_resume_parse_empty")
+            if snap:
+                hint = f"未解析到简历列表，已保存快照：{snap}"
+        return save_cache(platform, profile_key, items, "browser", hint)
+    finally:
+        try:
+            await page.close()
+        except Exception:
+            pass
+
+
 # ---------------- 独立抓取（任务浏览器未打开时） ----------------
 class ProfileBusy(RuntimeError):
     """任务的浏览器 profile 正被运行中的任务占用。"""
 
 
-async def _fetch_with_profile(task_id: str) -> Dict[str, Any]:
-    """用任务的 profile 起一个无头浏览器读简历页（只读，不投递）。"""
+async def _fetch_with_profile(profile_key: str, platform: str = "zhilian") -> Dict[str, Any]:
+    """用平台共享 profile 起一个无头浏览器读简历页（只读，不投递）。"""
     from patchright.async_api import async_playwright
 
-    profile_dir = PROFILES_DIR / task_id
+    url = PLATFORM_RESUME_URLS.get(platform) or ZHILIAN_RESUME_URL
+    marker = PLATFORM_RESUME_MARKERS.get(platform, "/resume")
+
+    profile_dir = PROFILES_DIR / profile_key
     if not profile_dir.exists():
-        raise ProfileBusy("该任务还没登录过，请先在任务里点「登录账号」")
+        raise ProfileBusy("该平台还没登录过，请先在「平台账号与简历」里登录")
 
     candidate = resolve_chrome(app_settings.get("browser_mode", "auto"))
     if not candidate:
@@ -266,18 +408,18 @@ async def _fetch_with_profile(task_id: str) -> Dict[str, Any]:
 
     try:
         page = ctx.pages[0] if ctx.pages else await ctx.new_page()
-        await page.goto(ZHILIAN_RESUME_URL, wait_until="domcontentloaded", timeout=30_000)
-        await page.wait_for_timeout(2500)
+        await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+        await page.wait_for_timeout(3500)
         for _ in range(2):
-            if "/resume" in (page.url or ""):
+            if marker in (page.url or ""):
                 break
-            await page.goto(ZHILIAN_RESUME_URL, wait_until="domcontentloaded", timeout=30_000)
-            await page.wait_for_timeout(2500)
-        if "passport.zhaopin.com" in (page.url or "") or "login" in (page.url or ""):
+            await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+            await page.wait_for_timeout(3000)
+        if "login" in (page.url or "").lower() or "passport" in (page.url or "").lower():
             return {"items": [], "url": page.url, "needLogin": True}
-        if "/resume" not in (page.url or ""):
+        if marker not in (page.url or ""):
             return {"items": [], "url": page.url, "wrongPage": True}
-        return await parse_resumes_from_page(page)
+        return await parse_platform_resumes(page, platform)
     finally:
         try:
             await ctx.close()
@@ -289,7 +431,7 @@ async def _fetch_with_profile(task_id: str) -> Dict[str, Any]:
             pass
 
 
-def fetch_via_profile_sync(task_id: str) -> Dict[str, Any]:
+def fetch_via_profile_sync(profile_key: str, platform: str = "zhilian") -> Dict[str, Any]:
     """在独立线程 + Proactor loop 里跑无头抓取（Windows 上 Playwright 需要 Proactor）。"""
     result: Dict[str, Any] = {}
 
@@ -302,7 +444,7 @@ def fetch_via_profile_sync(task_id: str) -> Dict[str, Any]:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         try:
-            result.update(loop.run_until_complete(_fetch_with_profile(task_id)))
+            result.update(loop.run_until_complete(_fetch_with_profile(profile_key, platform)))
         except Exception as e:  # noqa: BLE001 - 统一交给上层映射
             result["error"] = e
         finally:
@@ -311,7 +453,7 @@ def fetch_via_profile_sync(task_id: str) -> Dict[str, Any]:
             except Exception:
                 pass
 
-    th = threading.Thread(target=_runner, name=f"resume-fetch-{task_id}", daemon=True)
+    th = threading.Thread(target=_runner, name=f"resume-fetch-{profile_key}", daemon=True)
     th.start()
     th.join(120)
 

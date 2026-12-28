@@ -52,6 +52,11 @@ StatusPusher = Callable[[str, dict], Awaitable[None]]
 # 内核不再固定为 channel="chrome"：改为显式 executable_path，见 _launch()
 
 
+def platform_profile_key(platform: str) -> str:
+    """平台共享登录目录的 key（一个平台一套登录态，所有投递计划复用）。"""
+    return f"platform_{(platform or 'boss').strip().lower()}"
+
+
 def _profile_dir(task_id: str) -> Path:
     p = PROFILES_DIR / task_id
     p.mkdir(parents=True, exist_ok=True)
@@ -59,7 +64,7 @@ def _profile_dir(task_id: str) -> Path:
 
 
 def _login_marker(task_id: str) -> Path:
-    """登录成功标记文件：用于前端判断该任务是否已登录过。"""
+    """登录成功标记文件：task_id 参数可传任务 id 或平台 profile key。"""
     return PROFILES_DIR / task_id / ".login_ok"
 
 
@@ -113,10 +118,14 @@ class BasePlatformAutomator:
         ai_config: Optional[AIConfig] = None,
         greet_image: Optional[str] = None,
         resume_name: Optional[str] = None,
+        profile_key: Optional[str] = None,
     ) -> None:
         if not sub_tasks:
             raise ValueError("sub_tasks 至少需要 1 条")
         self.task_id = task_id
+        # profile_key 决定浏览器 user_data_dir 与登录 marker 位置（按平台共享登录态）；
+        # task_id 仍用于 SQLite 投递计数/去重与日志 key，两者解耦互不影响。
+        self.profile_key = (profile_key or task_id).strip() or task_id
         self.name = name
         self.sub_tasks = sub_tasks
         # 当前正在执行的子任务索引；子类主循环会顺序推进
@@ -260,12 +269,12 @@ class BasePlatformAutomator:
         )
         await self._log("INFO", f"内核路径：{candidate.path}")
 
-        # 每任务独立 profile：与用户本机 Chrome 的账号数据完全隔离
-        profile_dir = _profile_dir(self.task_id)
+        # profile 按平台账号隔离：与用户本机 Chrome 的账号数据完全隔离，同平台跨计划复用登录态
+        profile_dir = _profile_dir(self.profile_key)
         guard = profile_guard.prepare(profile_dir, candidate)
         if guard["rotated"]:
             await self._log("WARN", guard["reason"])
-            clear_login_session(self.task_id)
+            clear_login_session(self.profile_key)
             if guard["backup"]:
                 await self._log("INFO", f"旧 profile 已备份：{guard['backup']}")
 
@@ -278,7 +287,7 @@ class BasePlatformAutomator:
             # 兜底：旧 profile 没写 .engine 标记，Chrome 自己判定版本不兼容
             await self._log("WARN", f"profile 与当前内核不兼容，自动重建后重试：{e}")
             rotated = profile_guard.force_rotate(profile_dir, candidate)
-            clear_login_session(self.task_id)
+            clear_login_session(self.profile_key)
             if rotated["backup"]:
                 await self._log("INFO", f"旧 profile 已备份：{rotated['backup']}")
             self._ctx = await self._start_context(profile_dir, candidate)
@@ -298,6 +307,10 @@ class BasePlatformAutomator:
             await self._page.goto(self.HOME_URL, wait_until="domcontentloaded", timeout=30_000)
         except Exception as e:
             await self._log("WARN", f"首页加载较慢（{e}），继续等待...")
+        # domcontentloaded 只保证 DOM 骨架，SPA（React/Vue）首帧还没渲染：
+        # 立刻探测登录态会拿不到任何 DOM 信号，各平台会误判未登录
+        #（已登录用户被带去登录页 / 未登录被 cookie 兜底误判成已登录）
+        await self._page.wait_for_timeout(1200)
         # 页面进入 https 后可拿到完整高熵值（platformVersion 等），再精确下发一次
         if self._brand:
             await self._brand.apply(self._page)
@@ -327,7 +340,7 @@ class BasePlatformAutomator:
     def _mark_login_success(self) -> None:
         """登录成功后落 marker，前端用此判断该账号是否可直接开始。"""
         try:
-            _login_marker(self.task_id).touch(exist_ok=True)
+            _login_marker(self.profile_key).touch(exist_ok=True)
         except Exception:
             pass
 
@@ -342,6 +355,14 @@ class BasePlatformAutomator:
         polls = 0
         while asyncio.get_event_loop().time() < deadline:
             if self._stop_event.is_set(): raise asyncio.CancelledError()
+            # 用户手动关掉浏览器窗口 = 放弃登录：立刻报错退出，不傻等超时
+            if self._ctx is not None:
+                try:
+                    pages_now = self._ctx.pages
+                except Exception as e:
+                    raise RuntimeError(f"浏览器已关闭，登录中断（请重新点击登录）：{e}")
+                if not pages_now:
+                    raise RuntimeError("浏览器窗口已被手动关闭，登录中断；请重新点击登录")
             if await self._is_logged_in(): return
             polls += 1
             if polls % 5 == 0:
@@ -384,6 +405,13 @@ class BasePlatformAutomator:
             return str(out)
         except Exception:
             return None
+
+    def _already_done_today(self, job_key: str) -> bool:
+        """本任务或本平台今日是否已投过该岗位（跨计划防重复投递同一岗位）。"""
+        from .. import storage
+        if storage.has_greeted_today(self.task_id, job_key):
+            return True
+        return storage.has_platform_greeted_today(self.PLATFORM, job_key)
 
     # ---------------- 工具 ----------------
     async def _log(self, level: str, msg: str) -> None:

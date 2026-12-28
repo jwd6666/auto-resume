@@ -12,6 +12,7 @@ __pycache__/
 *.pyo
 .venv/
 venv/
+cloud-backend/uploads/
 .pytest_cache/
 *.egg-info/
 
@@ -54,6 +55,8 @@ backend/dist/
 
 # 内置浏览器内核（约 400MB 二进制，用 npm run build:browser:update 拉取，不进仓库）
 backend/browsers/
+# 内核打包 zip（192MB，由 scripts/pack-browsers.cjs 生成，sha256 校验后可重建）
+backend/browsers-win64.zip
 # 构建期生成的云端地址配置（每次打包按环境变量覆盖）
 electron/cloud-config.json
 

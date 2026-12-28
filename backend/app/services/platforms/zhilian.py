@@ -110,13 +110,24 @@ _LOGIN_PROBE_JS = r"""
       });
     if (el) loginEntry = (el.innerText || '').trim().slice(0, 20);
   } catch (e) {}
-  // 已登录标志：可见的用户头像/用户名元素
+  // 已登录标志：可见的「用户名文本」元素。
+  // 注意：不能只认 class 含 avatar/user 的元素——未登录首页也有大量
+  // 职位发布者头像、APP 二维码等图标节点（class 含 avatar/user），
+  // 会把未登录误判成已登录、导致登录窗口刚打开就被关闭。
+  // 因此这里要求命中元素必须有非空短文本（用户名），且文本不含「登录/注册」
+  // （排除"招聘者登录"等入口按钮误命中）。
   let userHit = '';
   try {
-    const sel = "[class*='avatar'], [class*='user-info'], [class*='userInfo'],"
+    const sel = "[class*='user-info'], [class*='userInfo'],"
       + " [class*='user-name'], [class*='userName'], [class*='nickname'],"
       + " [class*='header__user'], [class*='header__c-user'], img[src*='avatar']";
-    const el = Array.from(document.querySelectorAll(sel)).find(vis);
+    const el = Array.from(document.querySelectorAll(sel)).find(el => {
+      if (!vis(el)) return false;
+      const t = (el.innerText || '').replace(/\s+/g, ' ').trim();
+      if (!t || t.length > 30) return false;
+      if (/登录|注册/.test(t)) return false;
+      return true;
+    });
     if (el) userHit = String(el.className || el.tagName).slice(0, 80);
   } catch (e) {}
   return { loginEntry, userHit };
@@ -302,6 +313,7 @@ class ZhilianAutomator(BasePlatformAutomator):
         ai_config: Optional[AIConfig] = None,
         greet_image: Optional[str] = None,
         resume_name: Optional[str] = None,
+        profile_key: Optional[str] = None,
     ) -> None:
         super().__init__(
             task_id=task_id,
@@ -317,6 +329,7 @@ class ZhilianAutomator(BasePlatformAutomator):
             ai_config=ai_config,
             greet_image=greet_image,
             resume_name=resume_name,
+            profile_key=profile_key,
         )
         # 最近一次在弹窗里实际看到的简历标签（调试/日志用）
         self._last_resume_labels: List[str] = []
@@ -338,7 +351,11 @@ class ZhilianAutomator(BasePlatformAutomator):
             [self._page] if self._page else []
         )
 
+        # 信号收集后统一裁决：宁可多等用户一次登录，也不能误判已登录
+        # （误判会导致登录窗口刚打开就被关闭，用户以为程序闪退）。
+        # 同一页面同时出现「登录入口」和「用户元素」时，以登录入口为准。
         any_login_entry = False
+        any_user_hit = False
         for page in pages:
             try:
                 if "i.zhaopin.com" in (page.url or ""):
@@ -349,14 +366,18 @@ class ZhilianAutomator(BasePlatformAutomator):
             if not isinstance(probe, dict):
                 continue
             if probe.get("userHit"):
-                return True
+                any_user_hit = True
             if probe.get("loginEntry"):
                 any_login_entry = True
 
         if any_login_entry:
             return False
+        if any_user_hit:
+            return True
 
-        # DOM 全无信号：cookie 兜底（登录后智联会写 token/userid 类会话 cookie）
+        # DOM 全无信号：cookie 兜底（登录后智联会写会话 cookie）。
+        # 必须排除 stoken：__zp_stoken__ 是风控/设备 token，未登录也会种下，
+        # 按 "token" 模糊匹配会把它误判成登录态。
         try:
             if self._ctx:
                 cookies = await self._ctx.cookies(
@@ -364,6 +385,8 @@ class ZhilianAutomator(BasePlatformAutomator):
                 )
                 for c in cookies:
                     name = (c.get("name") or "").lower()
+                    if "stoken" in name:
+                        continue
                     if "token" in name or "userid" in name or name == "zp_user":
                         return True
         except Exception:
@@ -381,7 +404,7 @@ class ZhilianAutomator(BasePlatformAutomator):
         才去简历页抓一次。需要强制更新时在任务编辑页点「刷新简历列表」。
         """
         try:
-            cached = resume_catalog.load_cache(self.PLATFORM, self.task_id)
+            cached = resume_catalog.load_cache(self.PLATFORM, self.profile_key)
             if cached.get("items"):
                 return
             res = await self.fetch_resumes()
@@ -429,7 +452,7 @@ class ZhilianAutomator(BasePlatformAutomator):
                 hint = f"简历页没打开（当前 {page.url}）"
                 if snap:
                     hint += f"，已保存快照：{snap}"
-                return resume_catalog.save_cache(self.PLATFORM, self.task_id, [], "browser", hint)
+                return resume_catalog.save_cache(self.PLATFORM, self.profile_key, [], "browser", hint)
             parsed = await resume_catalog.parse_resumes_from_page(page)
             items = parsed.get("items") or []
             hint = None if items else "简历页未解析到简历，已保存页面快照"
@@ -437,7 +460,7 @@ class ZhilianAutomator(BasePlatformAutomator):
                 snap = await self._dump_other_page(page, "zhilian_resume_page")
                 if snap:
                     hint = f"简历页未解析到简历，已保存页面快照：{snap}"
-            data = resume_catalog.save_cache(self.PLATFORM, self.task_id, items, "browser", hint)
+            data = resume_catalog.save_cache(self.PLATFORM, self.profile_key, items, "browser", hint)
             return data
         finally:
             try:
@@ -713,7 +736,7 @@ class ZhilianAutomator(BasePlatformAutomator):
         if card.get("applied"):
             await self._log("INFO", f"[跳过-已投递] {title} @ {company}")
             return False
-        if storage.has_greeted_today(self.task_id, key):
+        if self._already_done_today(key):
             await self._log("INFO", f"[跳过-本地已记录] {title} @ {company}")
             return False
         if _matches_blacklist(f"{title} {company}", self.filter.exclude_keywords):
@@ -768,6 +791,7 @@ class ZhilianAutomator(BasePlatformAutomator):
             datetime.now().isoformat(timespec="seconds"),
             sub_index=self._sub_index,
             jd_text="",
+            platform=self.PLATFORM,
         )
         await self._log("SUCCESS", f"[已投递] {title} @ {company}")
         return True
@@ -895,6 +919,7 @@ class ZhilianAutomator(BasePlatformAutomator):
             datetime.now().isoformat(timespec="seconds"),
             sub_index=self._sub_index,
             jd_text="",
+            platform=self.PLATFORM,
         )
         await self._log("SUCCESS", f"[已投递] {title} @ {company}")
         return True
@@ -940,10 +965,10 @@ class ZhilianAutomator(BasePlatformAutomator):
             if self._last_resume_labels:
                 # 弹窗里的标签才是投递时真正可选的简历：写回缓存，任务编辑页就能选到准确名称
                 try:
-                    cached = resume_catalog.load_cache(self.PLATFORM, self.task_id).get("items") or []
+                    cached = resume_catalog.load_cache(self.PLATFORM, self.profile_key).get("items") or []
                     merged = resume_catalog.merge_labels(cached, self._last_resume_labels)
                     if merged != cached:
-                        resume_catalog.save_cache(self.PLATFORM, self.task_id, merged, "apply_dialog", None)
+                        resume_catalog.save_cache(self.PLATFORM, self.profile_key, merged, "apply_dialog", None)
                 except Exception:
                     pass
 

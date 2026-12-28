@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from fastapi import APIRouter, File, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
@@ -113,20 +113,25 @@ async def delete_task(task_id: str) -> dict:
 
 
 @router.post("/{task_id}/start")
-async def start_task(task_id: str) -> dict:
+async def start_task(task_id: str, platform: Optional[str] = None) -> dict:
     try:
-        return await manager.start(task_id)
+        return await manager.start(task_id, only_platform=platform)
     except KeyError:
         raise HTTPException(404, "task not found")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @router.post("/{task_id}/login")
-async def login_task(task_id: str) -> dict:
-    """仅打开浏览器登录，登录后关闭浏览器并保存 cookie；不进入打招呼循环。"""
+@router.post("/{task_id}/start-login")
+async def login_task(task_id: str, platform: Optional[str] = None) -> dict:
+    """仅打开浏览器登录指定平台（默认计划首个平台），登录后关闭浏览器并保存 cookie。"""
     try:
-        return await manager.start_login(task_id)
+        return await manager.start_login(task_id, platform=platform)
     except KeyError:
         raise HTTPException(404, "task not found")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @router.post("/{task_id}/pause")
@@ -144,6 +149,15 @@ async def stop_task(task_id: str) -> dict:
     await manager.stop(task_id); return {"ok": True}
 
 
+@router.post("/{task_id}/stop-platform/{platform}")
+async def stop_task_platform(task_id: str, platform: str) -> dict:
+    try:
+        await manager.stop_platform(task_id, platform)
+    except KeyError:
+        raise HTTPException(404, "task not found")
+    return {"ok": True}
+
+
 @router.get("/{task_id}/logs")
 async def task_logs(task_id: str, n: int = 200) -> dict:
     return {"items": get_logger(task_id).tail(n)}
@@ -151,27 +165,33 @@ async def task_logs(task_id: str, n: int = 200) -> dict:
 
 @router.get("/{task_id}/greeted")
 async def task_greeted(task_id: str, limit: int = 100) -> dict:
+    keys = manager.get_run_keys(task_id)
+    if len(keys) > 1:
+        return {"items": storage.list_greeted_today_multi(keys, limit)}
     return {"items": storage.list_greeted_today(task_id, limit)}
 
 
 @router.get("/{task_id}/resumes")
-async def get_task_resumes(task_id: str) -> dict:
-    """读取该账号的简历缓存（不触发抓取）。任务不存在返回 404。"""
+async def get_task_resumes(task_id: str, platform: Optional[str] = None) -> dict:
+    """读取该平台账号的简历缓存（不触发抓取）。"""
     from ..services import resume_catalog
+    from ..services.platforms.base import platform_profile_key
+    from ..services.platforms.registry import normalize_platform
 
     rt = manager.get(task_id)
     if not rt:
         raise HTTPException(404, "task not found")
-    return resume_catalog.load_cache(rt.info.platform, task_id)
+    p = normalize_platform(platform or rt.info.platform)
+    return resume_catalog.load_cache(p, platform_profile_key(p))
 
 
 @router.post("/{task_id}/resumes/refresh")
-async def refresh_task_resumes(task_id: str) -> dict:
-    """抓取账号下的简历列表：任务在跑就借用它的浏览器，否则用任务 profile 起无头浏览器。"""
+async def refresh_task_resumes(task_id: str, platform: Optional[str] = None) -> dict:
+    """抓取该平台账号下的简历列表（优先借用平台正在运行的浏览器）。"""
     from ..services import resume_catalog
 
     try:
-        return await manager.fetch_resumes(task_id)
+        return await manager.fetch_resumes(task_id, platform=platform)
     except KeyError:
         raise HTTPException(404, "task not found")
     except resume_catalog.ProfileBusy as e:
@@ -180,8 +200,8 @@ async def refresh_task_resumes(task_id: str) -> dict:
 
 @router.post("/{task_id}/reset-ai-judged")
 async def reset_ai_judged(task_id: str) -> dict:
-    """清除该任务今日所有 AI 判断缓存，让 AI 重新判断所有岗位。"""
-    deleted = storage.reset_ai_judged(task_id)
+    """清除该任务（或计划下所有平台）今日所有 AI 判断缓存。"""
+    deleted = sum(storage.reset_ai_judged(k) for k in manager.get_run_keys(task_id))
     return {"ok": True, "deleted": deleted}
 
 
